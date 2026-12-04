@@ -1,0 +1,150 @@
+const { describe, it } = require('node:test');
+const { assert, deep, groups, model, workspace, FRAME } = require('./harness.cjs');
+
+const M = model();
+const G = groups();
+
+function config(spec) {
+  return G.normalize(spec).config;
+}
+
+describe('slots', () => {
+  it('maps a workspace id to its place in the monitor block of ten', () => {
+    assert.equal(M.slotOf(1), 1);
+    assert.equal(M.slotOf(10), 10);
+    assert.equal(M.slotOf(11), 1);
+    assert.equal(M.slotOf(24), 4);
+    assert.equal(M.slotOf(-1), 0);
+  });
+
+  it('reads a monitor block from the ids its rules bind', () => {
+    const bound = { 'eDP-1': [1, 2, 3], 'HDMI-A-1': [11, 12] };
+    assert.equal(M.monitorBlock(bound, 'eDP-1'), 1);
+    assert.equal(M.monitorBlock(bound, 'HDMI-A-1'), 11);
+    assert.equal(M.monitorBlock(bound, 'DP-3'), 1);
+    assert.equal(M.workspaceIdForSlot(3, 11), 13);
+  });
+
+  it('parses only numeric workspace rules into the bound map', () => {
+    const bound = M.boundWorkspaceIds([
+      { enabled: true, workspaceString: '11', monitor: 'HDMI-A-1' },
+      { enabled: true, workspaceString: '12', monitor: 'HDMI-A-1' },
+      { enabled: false, workspaceString: '13', monitor: 'HDMI-A-1' },
+      { enabled: true, workspaceString: 'r[1-5]', monitor: 'eDP-1' },
+      { enabled: true, workspaceString: '5', monitor: 'desc:Lenovo' },
+    ]);
+    deep(bound, { 'HDMI-A-1': [11, 12] });
+  });
+});
+
+describe('monitorSlots', () => {
+  const workspaces = { values: [workspace(2, 'eDP-1'), workspace(5, 'eDP-1'), workspace(12, 'HDMI-A-1')] };
+
+  it('keeps this monitor and pads empty slots up to the minimum', () => {
+    const result = M.monitorSlots(workspaces, 'eDP-1', true, { minSpaces: 4 });
+    deep(result.slots.map(s => s.slot), [1, 2, 3, 4, 5, 6]);
+    assert.equal(result.slots[0].workspace, null);
+    assert.equal(result.slots[1].workspace !== null, true);
+  });
+
+  it('never offers a slot whose real id another monitor already holds', () => {
+    const result = M.monitorSlots({ values: [workspace(3, 'HDMI-A-1')] }, 'eDP-1', true, { minSpaces: 3 });
+    deep(result.slots.map(s => s.slot), [1, 2]);
+  });
+
+  it('collects scratchpads separately', () => {
+    const result = M.monitorSlots({ values: [workspace(1, 'eDP-1'), workspace(-96, 'eDP-1')] }, 'eDP-1', true, {});
+    assert.equal(result.specials.length, 1);
+    assert.equal(result.specials[0].label, '-96');
+  });
+});
+
+describe('buildRows', () => {
+  const workspaces = { values: [workspace(1, 'eDP-1'), workspace(2, 'eDP-1'), workspace(4, 'eDP-1')] };
+
+  it('makes one row per group in config order, then the leftovers', () => {
+    const rows = M.buildRows(config({
+      settings: { minSpaces: 4 },
+      groups: [
+        { name: 'comms', label: 'Comms', slots: [4], color: '#9ece6a' },
+        { name: 'work', label: 'Day job', slots: [1, 2], color: '#7aa2f7', names: { 1: 'pi' } },
+      ],
+    }), workspaces, 'eDP-1', true, { minSpaces: 4 });
+
+    deep(rows.map(r => r.label), ['Comms', 'Day job', 'Unassigned']);
+    // Slot 2 has no name of its own; the number lives in the card's badge.
+    deep(rows[1].cards.map(c => c.label), ['pi', '']);
+    assert.equal(rows[1].color, '#7aa2f7');
+    deep(rows[2].cards.map(c => c.slot), [3, 5]);
+  });
+
+  it('skips a group pinned to another monitor', () => {
+    const rows = M.buildRows(config({
+      groups: [{ name: 'big', label: 'Big screen', slots: [1], monitor: 'HDMI-A-1' }],
+    }), workspaces, 'eDP-1', true, { minSpaces: 4 });
+
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].kind, 'unassigned');
+    deep(rows[0].cards.map(c => c.slot), [1, 2, 3, 4, 5]);
+  });
+
+  it('marks the current workspace and counts windows', () => {
+    const live = workspace(1, 'eDP-1', [{ title: 'pi' }, { title: 'mail' }]);
+    live.focused = true;
+    const rows = M.buildRows(config({ groups: [{ name: 'a', slots: [1] }] }),
+      { values: [live] }, 'eDP-1', true, { minSpaces: 1 });
+
+    const card = rows[0].cards[0];
+    assert.equal(M.windowsOf(card.workspace, FRAME).length, 2);
+  });
+
+  it('adds a scratchpad row when there are scratchpads', () => {
+    const rows = M.buildRows(G.defaultConfig(),
+      { values: [workspace(1, 'eDP-1'), workspace(-96, 'eDP-1')] }, 'eDP-1', true, { minSpaces: 1 });
+    assert.equal(rows[rows.length - 1].kind, 'special');
+    assert.equal(rows[rows.length - 1].cards[0].special, true);
+  });
+
+  it('counts cards across rows', () => {
+    const rows = M.buildRows(config({ groups: [{ name: 'a', slots: [1, 2] }] }), workspaces, 'eDP-1', true, { minSpaces: 4 });
+    assert.equal(M.rowCardCount(rows), 5);
+  });
+});
+
+describe('dispatch commands', () => {
+  it('builds Omarchy Lua dispatchers and refuses junk', () => {
+    assert.equal(M.focusCommand({ id: 3, special: false }), 'hl.dsp.focus({ workspace = "3" })');
+    assert.equal(M.focusCommand({ id: 0, special: false }), '');
+    assert.equal(M.focusWindowCommand('0x1a2b'), 'hl.dsp.focus({ window = "address:0x1a2b" })');
+    assert.equal(M.focusWindowCommand('0xZZ'), '');
+    assert.equal(M.closeWindowCommand('rm -rf'), '');
+  });
+
+  it('does nothing when a window is dropped where it already is', () => {
+    const from = { id: 2, special: false };
+    deep(M.moveCommands(['0x1'], from, { id: 2, special: false }), []);
+    deep(M.moveCommands(['0x1'], from, { id: 5, special: false }),
+      ['hl.dsp.window.move({ window = "address:0x1", workspace = "5", follow = false })']);
+  });
+});
+
+describe('geometry', () => {
+  it('clamps a scale below 1 so the panel cannot overflow', () => {
+    const frame = M.monitorFrame({ x: 0, y: 0, width: 3840, height: 1080, scale: 0.75 });
+    assert.equal(frame.width, 3840);
+    assert.equal(frame.height, 1080);
+  });
+
+  it('converts physical geometry to a 0..1 rect inside a monitor', () => {
+    const rect = M.windowRect({ at: [960, 600], size: [960, 600] }, FRAME);
+    assert.equal(rect.x, 0.5);
+    assert.equal(rect.y, 0.5);
+    assert.equal(rect.width, 0.5);
+  });
+
+  it('picks a grid that fits', () => {
+    const grid = M.bestGrid(6, 16 / 10, 1600, 900, 20, 560);
+    assert.ok(grid.columns >= 3);
+    assert.ok(grid.cardWidth > 0);
+  });
+});

@@ -1,0 +1,213 @@
+# Mission Control
+
+A Mac-style Mission Control overlay for [Omarchy](https://omarchy.org) / Hyprland,
+built as an [Omarchy shell plugin](https://omarchy.org).
+
+Every workspace on your screen at once, arranged into **groups** — and a group is
+not a tag, it is a *mode of operation*. "Day job", "Comms", "Shop" each get a row;
+the spaces in that row are the rooms you work in while you are in that mode.
+Click a window and you are there. Drag a window onto another space and it moves.
+Drag a space's header strip onto another row and it joins that mode.
+
+```
+Mission Control  eDP-1        3 groups · 10 spaces · 6 windows              +
+┌────────────┐ ┌─1 pi ─────┐ ┌─2 ──────────┐
+│ Day job    │ │ ▒▒▒▒▒▒▒▒▒ │ │ ▒▒▒▒▒▒▒▒▒  │        live previews, no screenshots
+│ 2 spaces   │ └───────────┘ └─────────────┘
+├────────────┤ ┌─3 ─────┐ ┌─4 ─────┐ ┌─5 ────┐
+│ Comms      │ │ ▒▒▒▒▒▒ │ │ ▒▒▒▒▒▒ │ │ empty │
+│ 1 space    │ └────────┘ └────────┘ └───────┘
+├────────────┤ ┌─6 ─────┐ ┌─7 ─────┐
+│ Unassigned │ │        │ │        │
+│ 5 spaces   │ └────────┘ └────────┘
+```
+
+## Why another overview plugin
+
+Hyprland already has workspace indicators, and Omarchy ships an overview. What
+this adds is the **group row as the primary unit**. Workspaces are numbered, which
+is great for a machine and poor for a brain: `7` does not tell you what you are
+supposed to be doing on it. A row named *Comms* does. The group is derived from
+where you are standing — walk onto space 3 and you are in Comms — so there is no
+separate "mode" switch to forget to flip.
+
+Design rules this plugin holds to:
+
+- **Membership follows the space you are on.** No mode toggle, no state to drift.
+- **Nothing is hidden.** A space with no windows still shows, so the grid is
+  stable and space 7 is always in the same place.
+- **The keyboard is the fast path.** `Enter` to go, arrows to move, `1`–`0` to
+  jump. The mouse is for dragging, which is the only thing that is fiddly to
+  describe in keys.
+- **Your layout is data, not compositor state.** Groups live in one JSON file you
+  can back up, sync, or edit in a text editor.
+
+## Install
+
+Requirements: Omarchy (the `omarchy` shell, Quickshell 0.3+), Hyprland.
+
+```sh
+git clone https://github.com/gsrunion/mission-control \
+  ~/.config/omarchy/plugins/gsrunion.mission-control
+omarchy plugin enable gsrunion.mission-control
+omarchy restart shell
+```
+
+Then bind it to a key. In `~/.config/hypr/hyprland.lua`:
+
+```lua
+omarchy.bind({ "SUPER", "UP", "Mission Control",
+  function() omarchy.shell.toggle("gsrunion.mission-control") end })
+```
+
+Or add the **Mission Control** bar widget to the bar (Omarchy → Bar → edit) and
+click it.
+
+## Using it
+
+| Key | |
+| --- | --- |
+| `Enter` | go to the selected space (or focus the selected window) |
+| `← ↑ → ↓` | move between spaces and rows |
+| `Tab` / `Shift+Tab` | next / previous space, across rows |
+| `1`–`9`, `0` | jump to space 1–10 in the selected row's group |
+| `n` | new group |
+| `r` | rename the selected group |
+| `x` | delete the selected group (its spaces become unassigned) |
+| `/` | filter windows by title |
+| `Esc` | close (once more to leave filter mode) |
+
+With the mouse:
+
+- **Click a window** — focus it and close the overlay.
+- **Drag a window** onto a space card — move the window there.
+- **Drag a space's header strip** onto another row — move that space to the group.
+- **`+` / `−` on a group** — give it another space or take one back.
+- **Double-click a space's header strip** — name it ("pi", "mail", "the CAD one").
+- **`+` in the header** — new group.
+
+Groups can be pinned to one monitor (a group that belongs to your ultrawide will
+not clutter the laptop). A group with no spaces on the current monitor still gets
+a slim row, because that is where you would drop one.
+
+## Configuration
+
+Settings and groups are stored in `~/.config/omarchy/mission-control.json`:
+
+```json
+{
+  "version": 1,
+  "settings": {
+    "previews": "live",
+    "titles": true,
+    "wallpaper": true,
+    "empty": true,
+    "special": true,
+    "dim": "medium",
+    "density": "comfortable",
+    "minSpaces": 4
+  },
+  "groups": [
+    {
+      "name": "group1",
+      "label": "Day job",
+      "color": "#7aa2f7",
+      "monitor": "",
+      "slots": [1, 2, 3],
+      "names": { "1": "pi" }
+    }
+  ],
+  "spaces": { "7": "the CAD one" }
+}
+```
+
+| Setting | Values | |
+| --- | --- | --- |
+| `previews` | `live`, `icon`, `off` | live screen copies, app icon, or nothing |
+| `titles` | bool | show each window's title under its preview |
+| `wallpaper` | bool | keep the desktop wallpaper behind the dim |
+| `empty` | bool | show spaces that have no windows |
+| `special` | bool | show Hyprland scratchpads |
+| `dim` | `subtle`, `medium`, `strong` | how far the desktop is dimmed |
+| `density` | `compact`, `comfortable`, `large` | target card width |
+| `minSpaces` | 1–10 | spaces always shown per monitor, even when empty |
+
+Writes go through `bin/mc-config`, which writes to a temporary file and renames
+it into place, and refuses any path that is not inside `~/.config`. Editing the
+file by hand is fine — the overlay re-reads it when it changes.
+
+`name` is the stable id (what scripts address); `label` is what you see. Rename
+freely, the id does not move.
+
+## Scripting
+
+Everything the UI can do is also an IPC call, so a Lua keybind, a script, or an
+agent can drive it:
+
+```sh
+omarchy-shell gsrunion.mission-control open
+omarchy-shell gsrunion.mission-control toggle
+omarchy-shell gsrunion.mission-control focusGroup '["group1"]'
+omarchy-shell gsrunion.mission-control focusSpace '["group1", 2]'
+omarchy-shell gsrunion.mission-control newGroup '["Comms"]'
+omarchy-shell gsrunion.mission-control renameGroup '["group1","Day job"]'
+omarchy-shell gsrunion.mission-control recolorGroup '["group1","#9ece6a"]'
+omarchy-shell gsrunion.mission-control addSpace '["group1"]'
+omarchy-shell gsrunion.mission-control nameSpace '["group1",2,"mail"]'
+omarchy-shell gsrunion.mission-control assignSlot '[7,"group2"]'
+omarchy-shell gsrunion.mission-control set '["previews","icon"]'
+omarchy-shell gsrunion.mission-control config
+```
+
+`focusGroup` is the interesting one for a keybind: it jumps to the first space of
+a mode, which is a one-key switch between ways of working.
+
+## How it is put together
+
+```
+MissionControl.qml   the model: groups, settings, drag state, all actions
+Surface.qml          one fullscreen panel per monitor; keyboard, layout, drag ghost
+GroupRow.qml         one row: the group's label box and its spaces
+SpaceCard.qml        one space: header strip + window previews
+WindowTile.qml       one window: live copy or icon, draggable
+Header.qml Footer.qml IconButton.qml BarWidget.qml
+Groups.js            the group model — pure JS, no Qt, fully unit-tested
+Model.js             live Hyprland state -> rows; geometry; dispatch strings
+bin/mc-config        atomic, path-checked config writer
+tests/               node --test, no Qt needed
+```
+
+The two `.js` files are `.pragma library` scripts with no Qt dependency, which is
+why the interesting logic is testable:
+
+```sh
+node --test tests/
+```
+
+`tests/harness.cjs` loads them into a bare `vm` context so the same code the
+shell runs is what the tests run.
+
+### Vendored code
+
+Geometry and Hyprland-reading helpers in `Model.js` (`monitorFrame`,
+`windowRect`, `toplevelEntry`, `stackOrder`, `windowsOf`, `boundWorkspaceIds`,
+`bestGrid`, …) are adapted from [`moorgrove.overview`](https://github.com/moorgrove)
+by moorgrove, MIT-licensed, and are marked as vendored where they appear. The
+row/group model, the drag architecture, the config format, and all QML are
+original to this plugin.
+
+## Status
+
+Version 0.1.0 — working, used daily on a laptop + ultrawide, but young. Known
+rough edges:
+
+- Editing a group or space name needs a click into the field; there is no
+  click-outside-to-cancel yet.
+- Settings are edited by hand or over IPC; there is no settings panel in the UI.
+- Hot reload of the plugin inside a running shell is unreliable — restart the
+  shell after editing (`omarchy restart shell`).
+- Live previews cost GPU. `set previews icon` if your laptop gets warm.
+
+## Licence
+
+MIT — see [LICENSE](LICENSE).

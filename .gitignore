@@ -1,0 +1,24 @@
+# Qt / QML build droppings
+*.qmlc
+*.jsc
+.moc/
+.qmllint.ini
+
+# Editors
+*~
+*.swp
+*.kate-swp
+.idea/
+.vscode/
+
+# Python helper
+__pycache__/
+*.pyc
+
+# Node
+node_modules/
+npm-debug.log*
+
+# OS / desktop noise
+.DS_Store
+.directory
