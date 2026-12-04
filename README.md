@@ -63,6 +63,19 @@ omarchy.bind({ "SUPER", "UP", "Mission Control",
 Or add the **Mission Control** bar widget to the bar (Omarchy → Bar → edit) and
 click it.
 
+Or put it in the Omarchy menu. Add to
+`~/.config/omarchy/extensions/omarchy-menu.jsonc`:
+
+```jsonc
+"mission-control": {"icon":"","label":"Mission Control",
+  "description":"Every workspace, grouped into modes of operation",
+  "aliases":["mission","groups","modes","overview"],
+  "action":"omarchy-shell shell toggle gsrunion.mission-control"},
+```
+
+It then appears in the Super menu, and `omarchy menu summon mission-control`
+opens it from a script.
+
 ## Using it
 
 | Key | |

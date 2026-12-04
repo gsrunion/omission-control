@@ -103,7 +103,8 @@ Item {
 
       Text {
         width: parent.width
-        text: row.rowData.cards.length + (row.rowData.kind === "group" ? " spaces" : "")
+        text: row.rowData.kind !== "group" ? String(row.rowData.cards.length)
+          : row.rowData.cards.length + (row.rowData.cards.length === 1 ? " space" : " spaces")
         color: Util.alpha(Color.menu.text, 0.5)
         font.family: Style.font.menuFamily
         font.pixelSize: Style.font.caption
