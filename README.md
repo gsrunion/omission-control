@@ -1,4 +1,7 @@
-# Mission Control
+# Omission Control
+
+Mission Control for Omarchy. (The name is Omarchy + Mission Control, and it
+was too good to pass up.)
 
 A Mac-style Mission Control overlay for [Omarchy](https://omarchy.org) / Hyprland,
 built as an [Omarchy shell plugin](https://omarchy.org).
@@ -47,7 +50,7 @@ Design rules this plugin holds to:
 Requirements: Omarchy (the `omarchy` shell, Quickshell 0.3+), Hyprland.
 
 ```sh
-git clone https://github.com/gsrunion/mission-control \
+git clone https://github.com/gsrunion/omission-control \
   ~/.config/omarchy/plugins/gsrunion.mission-control
 omarchy plugin enable gsrunion.mission-control
 omarchy restart shell
