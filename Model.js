@@ -18,6 +18,9 @@ var SPECIAL_PATTERN = /^[A-Za-z0-9_-]{1,32}$/
 var DENSITIES = { compact: 400, comfortable: 560, large: 760 }
 var DIMS = { subtle: 0.62, medium: 0.85, strong: 0.97 }
 
+// Hyprland numbers a monitor's spaces in a block of ten, so ten is the grid.
+var MAX_SLOTS = 10
+
 // Reference aspect the density presets were tuned against. Vendored.
 var DENSITY_REFERENCE_ASPECT = 16 / 9
 
@@ -261,9 +264,10 @@ function monitorBlock(bound, monitorName) {
 function monitorSlots(workspaces, monitorName, isPrimary, options) {
   var settings = options || {}
   var bound = settings.boundIds || {}
-  var mineBound = bound[monitorName] || []
   var reserved = boundElsewhere(bound, monitorName)
-  var minimum = Math.max(1, Math.min(10, Number(settings.minSpaces) || 4))
+  var minimum = Math.max(0, Math.min(MAX_SLOTS, Number(settings.minSpaces) || 0))
+  // Spaces this monitor is told to keep, whether or not Hyprland has them.
+  var keep = Array.isArray(settings.keep) ? settings.keep : []
   // Slots the user closed on this monitor. The caller has already dropped any
   // of these that have windows on them: a space in use is never hidden.
   var hidden = Array.isArray(settings.hidden) ? settings.hidden : []
@@ -306,16 +310,25 @@ function monitorSlots(workspaces, monitorName, isPrimary, options) {
   var highest = 0
   for (var m = 0; m < mine.length; m++) highest = Math.max(highest, mine[m].slot)
 
-  var ceiling = Math.max(minimum, highest + 1)
-  if (mineBound.length > 0) ceiling = Math.max(ceiling, mineBound.length)
-  ceiling = Math.min(10, ceiling)
+  // An empty slot is offered because the plugin asked for it, not because
+  // Hyprland leaves a gap: `keep` is the set of spaces the config lists, and
+  // minSpaces is a spare-rooms setting on top of that, off by default.
+  var block = monitorBlock(bound, monitorName)
 
-  for (var slot2 = 1; slot2 <= ceiling; slot2++) {
-    if (usedSlots[slot2] || hidden.indexOf(slot2) !== -1) continue
-    var candidate = monitorBlock(bound, monitorName) + slot2 - 1
-    if (usedAnywhere[candidate] || reserved[candidate]) continue
-    mine.push({ id: candidate, slot: slot2, label: String(slot2), workspace: null, special: false })
+  function offer(slot) {
+    var wanted = Number(slot)
+    if (!isFinite(wanted) || wanted < 1 || wanted > MAX_SLOTS) return
+    if (usedSlots[wanted] || hidden.indexOf(wanted) !== -1) return
+    var candidate = block + wanted - 1
+    if (usedAnywhere[candidate] || reserved[candidate]) return
+    usedSlots[wanted] = true
+    mine.push({
+      id: candidate, slot: wanted, label: String(wanted), workspace: null, special: false
+    })
   }
+
+  for (var k = 0; k < keep.length; k++) offer(keep[k])
+  for (var slot2 = 1; slot2 <= MAX_SLOTS && mine.length < minimum; slot2++) offer(slot2)
 
   mine.sort(function (left, right) { return left.slot - right.slot })
   specials.sort(function (left, right) { return right.id - left.id })
@@ -336,9 +349,22 @@ function specialLabel(workspace, id) {
 // is not shown here at all.
 function buildRows(config, workspaces, monitorName, isPrimary, options) {
   var settings = options || {}
+
+  // The set this monitor offers: every space a group holds here, plus the spaces
+  // the user put in Default. Hyprland's own idea of how many spaces there are
+  // is not part of it; a live workspace still turns up, but nothing is invented.
+  var keep = []
+  var configured = Array.isArray(config.groups) ? config.groups : []
+  for (var c = 0; c < configured.length; c++) {
+    if (configured[c].monitor && configured[c].monitor !== monitorName) continue
+    keep = keep.concat(configured[c].slots || [])
+  }
+  keep = keep.concat(Array.isArray(config.defaultSlots) ? config.defaultSlots : [])
+
   var collected = monitorSlots(workspaces, monitorName, isPrimary, {
     boundIds: settings.boundIds || {},
-    minSpaces: settings.minSpaces || 4,
+    minSpaces: settings.minSpaces,
+    keep: keep,
     hidden: settings.hidden || []
   })
 

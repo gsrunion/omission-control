@@ -174,9 +174,9 @@ Item {
       }
 
       IconButton {
-        visible: row.isGroup
+        visible: row.isGroup || row.rowData.kind === "unassigned"
         glyph: "\u{f067}"
-        tip: "Add an empty space to this group"
+        tip: row.isGroup ? "Add an empty space to this group" : "Add an empty space"
         onClicked: row.overview.addSpace(row.rowData.name, row.surface.monitorName)
       }
 

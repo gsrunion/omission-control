@@ -44,7 +44,7 @@ var SETTINGS_DEFAULTS = {
   special: true,
   dim: "medium",
   density: "comfortable",
-  minSpaces: 4
+  minSpaces: 0
 }
 
 // ---------------------------------------------------------------- sanitising
@@ -174,7 +174,14 @@ function defaultSettings() {
 }
 
 function defaultConfig() {
-  return { version: VERSION, settings: defaultSettings(), groups: [], spaces: {}, hidden: {} }
+  return {
+    version: VERSION,
+    settings: defaultSettings(),
+    groups: [],
+    spaces: {},
+    defaultSlots: [],
+    hidden: {}
+  }
 }
 
 function sanitizeSettings(raw) {
@@ -191,7 +198,7 @@ function sanitizeSettings(raw) {
     if (SETTINGS[key].indexOf(value) !== -1) out[key] = value
   }
   var min = Math.round(Number(raw.minSpaces))
-  if (isFinite(min) && min >= 1 && min <= MAX_SLOTS) out.minSpaces = min
+  if (isFinite(min) && min >= 0 && min <= MAX_SLOTS) out.minSpaces = min
   return out
 }
 
@@ -236,6 +243,7 @@ function normalize(raw) {
     settings: sanitizeSettings(raw.settings),
     groups: [],
     spaces: sanitizeNames(raw.spaces),
+    defaultSlots: sanitizeSlots(raw.defaultSlots),
     hidden: sanitizeHidden(raw.hidden)
   }
 
@@ -311,6 +319,7 @@ function serializeConfig(config) {
     settings: sanitizeSettings(config.settings),
     groups: [],
     spaces: sanitizeNames(config.spaces),
+    defaultSlots: sanitizeSlots(config.defaultSlots),
     hidden: sanitizeHidden(config.hidden)
   }
   var groups = Array.isArray(config.groups) ? config.groups : []
@@ -359,9 +368,11 @@ function claimedSlots(config) {
 
 function freeSlots(config) {
   var claimed = claimedSlots(config)
+  var spare = sanitizeSlots(config.defaultSlots)
   var out = []
   for (var slot = 1; slot <= MAX_SLOTS; slot++) {
-    if (!claimed[slot]) out.push(slot)
+    if (claimed[slot] || spare.indexOf(slot) !== -1) continue
+    out.push(slot)
   }
   return out
 }
@@ -503,8 +514,30 @@ function assignSlot(config, slot, groupName) {
     to.slots.push(slot)
     to.slots.sort(function (a, b) { return a - b })
     reveal(next, slot)
+    dropFromDefault(next, slot)
+  } else {
+    // Released to Default: it stays a space of the set even after its last
+    // window closes, which is the difference between a set this plugin owns
+    // and one that evaporates whenever Hyprland feels like it.
+    keepInDefault(next, slot)
   }
   return { config: next, problem: "" }
+}
+
+/// Default is a row of its own, so a space in it is listed, not inferred.
+function keepInDefault(next, slot) {
+  var spare = sanitizeSlots(next.defaultSlots)
+  if (spare.indexOf(slot) === -1) {
+    spare.push(slot)
+    spare.sort(function (a, b) { return a - b })
+  }
+  next.defaultSlots = spare
+}
+
+function dropFromDefault(next, slot) {
+  next.defaultSlots = sanitizeSlots(next.defaultSlots).filter(function (value) {
+    return value !== slot
+  })
 }
 
 /// A slot a group has taken is on the grid again, so no monitor keeps it hidden.
@@ -538,8 +571,9 @@ function detach(next, ownerName, slot) {
 /// button means "another room, empty", so an empty slot is preferred; only when
 /// every free slot is lived in does a space with windows in it get pulled in.
 function addSpace(config, name, occupied) {
+  var toDefault = !name || bare(name) === ""
   var group = findGroup(config, name)
-  if (!group) return { config: config, problem: "no such group" }
+  if (!toDefault && !group) return { config: config, problem: "no such group" }
   var free = freeSlots(config)
   if (free.length === 0) return { config: config, problem: "all " + MAX_SLOTS + " spaces are in a group" }
 
@@ -555,17 +589,33 @@ function addSpace(config, name, occupied) {
   }
 
   var next = clone(config)
-  var target = findGroup(next, name)
-  target.slots.push(slot)
-  target.slots.sort(function (a, b) { return a - b })
+  if (toDefault) {
+    keepInDefault(next, slot)
+  } else {
+    var target = findGroup(next, name)
+    target.slots.push(slot)
+    target.slots.sort(function (a, b) { return a - b })
+  }
   reveal(next, slot)
   return { config: next, problem: "" }
 }
+
+/// Take a space out of the group that lists it, or out of Default.
 function removeSpace(config, name, slot) {
+  slot = sanitizeSlot(slot)
+  if (!slot) return { config: config, problem: "not a space number" }
+
+  if (!name || bare(name) === "") {
+    if (sanitizeSlots(config.defaultSlots).indexOf(slot) === -1)
+      return { config: config, problem: "that space is not in Default" }
+    var pool = clone(config)
+    dropFromDefault(pool, slot)
+    return { config: pool, problem: "" }
+  }
+
   var group = findGroup(config, name)
   if (!group) return { config: config, problem: "no such group" }
-  slot = sanitizeSlot(slot)
-  if (!slot || group.slots.indexOf(slot) === -1) return { config: config, problem: "that space is not in the group" }
+  if (group.slots.indexOf(slot) === -1) return { config: config, problem: "that space is not in the group" }
 
   var next = clone(config)
   detach(next, group.name, slot)
@@ -650,12 +700,13 @@ function hideSlot(config, monitorName, slot) {
     if (group.slots.length > 0) keep.push(group)
   }
   next.groups = keep
+  dropFromDefault(next, slot)
   if (next.spaces) delete next.spaces[String(slot)]
   addHidden(next, monitor, slot)
   return { config: next, problem: "" }
 }
 
-/// Bring a closed space back: it shows again as an empty space, unassigned.
+/// Bring a closed space back: it shows again as an empty space in Default.
 function showSlot(config, monitorName, slot) {
   var monitor = sanitizeMonitor(monitorName)
   if (!monitor) return { config: config, problem: "not a monitor name" }
@@ -666,6 +717,9 @@ function showSlot(config, monitorName, slot) {
   var next = clone(config)
   next.hidden[monitor] = next.hidden[monitor].filter(function (value) { return value !== slot })
   if (next.hidden[monitor].length === 0) delete next.hidden[monitor]
+  // It comes back where it was put: Default, as a space of the set rather than
+  // a gap Hyprland happens to be leaving open.
+  keepInDefault(next, slot)
   return { config: next, problem: "" }
 }
 

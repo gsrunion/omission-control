@@ -361,3 +361,68 @@ describe('a plus button adds an empty space', () => {
     deep(G.findGroup(G.addSpace(one([1]), 'work').config, 'work').slots, [1, 2]);
   });
 });
+
+describe('the set of spaces is the plugin\'s, not Hyprland\'s', () => {
+  const base = () => G.normalize({
+    groups: [{ name: 'work', label: 'Work', slots: [1, 2] }],
+    defaultSlots: [6],
+  }).config;
+
+  it('starts with no padding: an empty config offers no spaces of its own', () => {
+    assert.equal(G.defaultConfig().settings.minSpaces, 0);
+    deep(G.defaultConfig().defaultSlots, []);
+  });
+
+  it('keeps minSpaces at zero when the file says zero', () => {
+    assert.equal(G.normalize({ settings: { minSpaces: 0 } }).config.settings.minSpaces, 0);
+  });
+
+  it('adds a space to Default when asked for a space in no group', () => {
+    const result = G.addSpace(base(), '', [1, 2, 6]);
+    deep(result.config.defaultSlots, [3, 6]);
+    assert.equal(result.problem, '');
+  });
+
+  it('will not hand out a slot a group or Default already holds', () => {
+    const result = G.addSpace(base(), '');
+    deep(result.config.defaultSlots, [3, 6]);
+    deep(G.freeSlots(result.config), [4, 5, 7, 8, 9, 10]);
+  });
+
+  it('takes a space out of Default again', () => {
+    const result = G.removeSpace(base(), '', 6);
+    deep(result.config.defaultSlots, []);
+    assert.equal(G.removeSpace(base(), '', 7).problem, 'that space is not in Default');
+  });
+
+  it('a space released from a group lands in Default', () => {
+    const result = G.assignSlot(base(), 2, '');
+    deep(G.findGroup(result.config, 'work').slots, [1]);
+    deep(result.config.defaultSlots, [2, 6]);
+  });
+
+  it('a space taken by a group leaves Default', () => {
+    const result = G.assignSlot(base(), 6, 'work');
+    deep(G.findGroup(result.config, 'work').slots, [1, 2, 6]);
+    deep(result.config.defaultSlots, []);
+  });
+
+  it('deleting a space takes it out of the set; restoring puts it back', () => {
+    const gone = G.hideSlot(base(), 'eDP-1', 6);
+    deep(gone.config.defaultSlots, []);
+    deep(gone.config.hidden['eDP-1'], [6]);
+
+    const back = G.showSlot(gone.config, 'eDP-1', 6);
+    deep(back.config.defaultSlots, [6]);
+    deep(back.config.hidden, {});
+  });
+
+  it('round-trips Default through the file', () => {
+    const text = G.serializeConfig(base());
+    deep(G.normalize(JSON.parse(text)).config.defaultSlots, [6]);
+  });
+
+  it('drops junk from the list the same way it does from a group', () => {
+    deep(G.normalize({ defaultSlots: [3, '4', 0, -2, 99, 1.5, 7] }).config.defaultSlots, [2, 3, 4, 7]);
+  });
+});

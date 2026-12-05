@@ -42,14 +42,30 @@ describe('monitorSlots', () => {
 
   it('keeps this monitor and pads empty slots up to the minimum', () => {
     const result = M.monitorSlots(workspaces, 'eDP-1', true, { minSpaces: 4 });
-    deep(result.slots.map(s => s.slot), [1, 2, 3, 4, 5, 6]);
+    deep(result.slots.map(s => s.slot), [1, 2, 3, 5]);
     assert.equal(result.slots[0].workspace, null);
     assert.equal(result.slots[1].workspace !== null, true);
   });
 
+  it('invents nothing when the minimum is off', () => {
+    const result = M.monitorSlots(workspaces, 'eDP-1', true, {});
+    deep(result.slots.map(s => s.slot), [2, 5]);
+  });
+
+  it('offers the spaces the set lists, empty or not', () => {
+    const result = M.monitorSlots(workspaces, 'eDP-1', true, { keep: [7, 8] });
+    deep(result.slots.map(s => s.slot), [2, 5, 7, 8]);
+    assert.equal(result.slots[2].workspace, null);
+  });
+
+  it('never offers a space that was closed on this monitor', () => {
+    const result = M.monitorSlots(workspaces, 'eDP-1', true, { keep: [5, 7], hidden: [5, 7] });
+    deep(result.slots.map(s => s.slot), [2]);
+  });
+
   it('never offers a slot whose real id another monitor already holds', () => {
     const result = M.monitorSlots({ values: [workspace(3, 'HDMI-A-1')] }, 'eDP-1', true, { minSpaces: 3 });
-    deep(result.slots.map(s => s.slot), [1, 2]);
+    deep(result.slots.map(s => s.slot), [1, 2, 4]);
   });
 
   it('collects scratchpads separately', () => {
@@ -75,7 +91,7 @@ describe('buildRows', () => {
     // Slot 2 has no name of its own; the number lives in the card's badge.
     deep(rows[1].cards.map(c => c.label), ['pi', '']);
     assert.equal(rows[1].color, '#7aa2f7');
-    deep(rows[2].cards.map(c => c.slot), [3, 5]);
+    deep(rows[2].cards.map(c => c.slot), [3]);
   });
 
   it('skips a group pinned to another monitor', () => {
@@ -85,7 +101,7 @@ describe('buildRows', () => {
 
     assert.equal(rows.length, 1);
     assert.equal(rows[0].kind, 'unassigned');
-    deep(rows[0].cards.map(c => c.slot), [1, 2, 3, 4, 5]);
+    deep(rows[0].cards.map(c => c.slot), [1, 2, 3, 4]);
   });
 
   it('marks the current workspace and counts windows', () => {
@@ -107,7 +123,12 @@ describe('buildRows', () => {
 
   it('counts cards across rows', () => {
     const rows = M.buildRows(config({ groups: [{ name: 'a', slots: [1, 2] }] }), workspaces, 'eDP-1', true, { minSpaces: 4 });
-    assert.equal(M.rowCardCount(rows), 5);
+    assert.equal(M.rowCardCount(rows), 4);
+  });
+
+  it('keeps a Default space that has no windows and no workspace yet', () => {
+    const rows = M.buildRows(config({ defaultSlots: [7] }), workspaces, 'eDP-1', true, {});
+    deep(rows[0].cards.map(c => c.slot), [1, 2, 4, 7]);
   });
 });
 
@@ -154,7 +175,7 @@ describe('closed spaces', () => {
 
   it('drops a slot the monitor closed', () => {
     const open = M.monitorSlots(workspaces, 'eDP-1', true, { minSpaces: 4 });
-    deep(open.slots.map(s => s.slot), [1, 2, 3, 4, 5, 6]);
+    deep(open.slots.map(s => s.slot), [1, 2, 3, 5]);
 
     const closed = M.monitorSlots(workspaces, 'eDP-1', true, { minSpaces: 4, hidden: [2, 6] });
     deep(closed.slots.map(s => s.slot), [1, 3, 4, 5]);

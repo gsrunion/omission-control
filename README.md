@@ -113,6 +113,7 @@ With the mouse:
   with `⤢` or a drag onto another row; a group that loses its last space ends
   with it, because a mode with no room in it is not a mode.
 - **`↺` on the Default row** — bring back the spaces you deleted on this monitor.
+- **`+` on the Default row** — an empty space that belongs to no group.
 - **Typing a name** — the old name arrives selected, so typing replaces it.
   `Enter` keeps it, `Esc` or a click anywhere else throws it away, so a
   half-typed name never lands in the config.
@@ -121,6 +122,18 @@ With the mouse:
 A space you delete is not unbound from Hyprland, it is hidden: the slot stops
 being drawn until you bring it back with `↺`. If a window lands on a hidden space
 it reappears by itself — a space with windows on it is never hidden.
+
+### Which spaces exist
+
+Hyprland makes a workspace whenever something asks for one and forgets it when it
+empties, which is a poor basis for a room you meant to keep. The view is driven
+by this file instead: a space is drawn because a group lists it, because the
+`defaultSlots` list lists it, or because a window is actually on it. Nothing else
+appears. A reload does not repopulate ten empty spaces, and an empty space you
+made on purpose does not vanish when you look away.
+
+`minSpaces` is the one concession to Hyprland's habit: set above zero, the view
+keeps handing out empty slots until the monitor shows that many.
 
 Groups can be pinned to one monitor (a group that belongs to your ultrawide will
 not clutter the laptop). A group with no spaces on the current monitor still gets
@@ -141,7 +154,7 @@ Settings and groups are stored in `~/.config/omarchy/omission-control.json`:
     "special": true,
     "dim": "medium",
     "density": "comfortable",
-    "minSpaces": 4
+    "minSpaces": 0
   },
   "groups": [
     {
@@ -154,6 +167,7 @@ Settings and groups are stored in `~/.config/omarchy/omission-control.json`:
     }
   ],
   "spaces": { "7": "the CAD one" },
+  "defaultSlots": [7],
   "hidden": { "eDP-1": [5] }
 }
 ```
@@ -167,7 +181,7 @@ Settings and groups are stored in `~/.config/omarchy/omission-control.json`:
 | `special` | bool | show Hyprland scratchpads |
 | `dim` | `subtle`, `medium`, `strong` | how far the desktop is dimmed |
 | `density` | `compact`, `comfortable`, `large` | target card width |
-| `minSpaces` | 1–10 | spaces always shown per monitor, even when empty |
+| `minSpaces` | 0–10 | empty spaces to keep spare per monitor; 0 means the lists are the whole set |
 
 Writes go through `bin/mc-config`, which writes to a temporary file and renames
 it into place, keeps the copy it replaced as `omission-control.json.bak`, and
