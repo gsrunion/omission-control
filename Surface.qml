@@ -254,12 +254,17 @@ PanelWindow {
 
   function beginGroupRename(rowData) {
     if (!rowData || rowData.kind !== "group") return
-    surface.editingGroup = rowData.name
+    // Clear first, so the field being replaced is torn down before the new one
+    // opens rather than in the middle of it.
     surface.editingSpace = 0
+    surface.editingGroup = ""
+    surface.editingGroup = rowData.name
   }
 
   function beginSpaceRename(cardData) {
     if (!cardData) return
+    surface.editingGroup = ""
+    surface.editingSpace = 0
     surface.editingSpace = cardData.slot
     surface.editingGroup = cardData.groupName
   }

@@ -136,7 +136,16 @@ Rectangle {
           done = true
           card.surface.cancelEdit()
         }
-        onActiveFocusChanged: if (!activeFocus && !done) card.surface.cancelEdit()
+        // Losing focus is what a click outside looks like, but only this field
+        // may cancel its own edit: when another field opens the field being torn
+        // down loses focus as part of that, and cancelling there would close the
+        // field that was just opened and loop the card's binding.
+        onActiveFocusChanged: {
+          if (activeFocus || done) return
+          if (card.surface.editingSpace === card.cardData.slot
+              && card.surface.editingGroup === card.cardData.groupName)
+            card.surface.cancelEdit()
+        }
         Component.onCompleted: {
           forceActiveFocus()
           // Select the whole name so typing replaces it, which is what a rename

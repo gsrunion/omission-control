@@ -113,7 +113,16 @@ Item {
             done = true
             row.surface.cancelEdit()
           }
-          onActiveFocusChanged: if (!activeFocus && !done) row.surface.cancelEdit()
+          // Losing focus is what a click outside looks like, but only this field
+          // may cancel its own edit. When another field opens, the field being
+          // torn down loses focus as part of that, and cancelling there would
+          // close the field that was just opened and loop the row's binding.
+          onActiveFocusChanged: {
+            if (activeFocus || done) return
+            if (row.surface.editingGroup === row.rowData.name
+                && row.surface.editingSpace === 0)
+              row.surface.cancelEdit()
+          }
           Component.onCompleted: {
             forceActiveFocus()
             // Select the whole name so typing replaces it, which is what a
