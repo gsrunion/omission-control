@@ -193,38 +193,6 @@ function frameIndexAt(frames, x, y) {
   return -1
 }
 
-function bestGrid(count, aspect, areaWidth, areaHeight, gap, maxCardWidth) {
-  if (count <= 0 || areaWidth <= 0 || areaHeight <= 0 || aspect <= 0) {
-    return { columns: 1, rows: 1, cardWidth: 0, cardHeight: 0 }
-  }
-
-  var maxCardHeight = maxCardWidth > 0 ? maxCardWidth / DENSITY_REFERENCE_ASPECT : 0
-  var best = null
-
-  for (var columns = 1; columns <= count; columns++) {
-    var rows = Math.ceil(count / columns)
-    var cardWidth = (areaWidth - gap * (columns - 1)) / columns
-    var cardHeight = cardWidth / aspect
-
-    if (cardHeight * rows + gap * (rows - 1) > areaHeight) {
-      cardHeight = (areaHeight - gap * (rows - 1)) / rows
-      cardWidth = cardHeight * aspect
-    }
-
-    if (cardWidth <= 0 || cardHeight <= 0) continue
-    if (maxCardHeight > 0 && cardHeight > maxCardHeight) {
-      cardHeight = maxCardHeight
-      cardWidth = cardHeight * aspect
-    }
-
-    if (!best || cardWidth >= best.cardWidth) {
-      best = { columns: columns, rows: rows, cardWidth: cardWidth, cardHeight: cardHeight }
-    }
-  }
-
-  return best || { columns: 1, rows: 1, cardWidth: 0, cardHeight: 0 }
-}
-
 function matches(entry, filter) {
   var needle = String(filter || "").trim().toLowerCase()
   if (!needle) return true
@@ -257,6 +225,35 @@ function monitorBlock(bound, monitorName) {
   return Math.floor((lowest - 1) / 10) * 10 + 1
 }
 
+/// Omarchy gives every monitor its own block of ten and writes the hand-out to
+/// a state file the bar reads too: one line per monitor, tab-separated
+/// "index \t connector \t description". Hyprland's workspace rules say nothing
+/// about it — on a real Omarchy box there are none — so this is where the
+/// block actually comes from. Values are the block's first workspace id.
+function parseMonitorBlocks(textValue) {
+  var out = {}
+  var lines = String(textValue || "").split("\n")
+  for (var i = 0; i < lines.length; i++) {
+    var fields = lines[i].split("\t")
+    if (fields.length < 3 || String(fields[1]) === "") continue
+    var index = Number(fields[0])
+    if (!isFinite(index) || index < 0) continue
+    out[String(fields[1])] = Math.floor(index) * 10 + 1
+  }
+  return out
+}
+
+/// Where a monitor's ten ids start: what the state file says, failing that the
+/// block its own focused workspace happens to be in while the file catches up,
+/// failing that the first block.
+function blockFor(blocks, monitorName, activeWorkspaceId) {
+  var fromFile = blocks ? blocks[monitorName] : undefined
+  if (fromFile !== undefined && fromFile !== null && Number(fromFile) > 0) return Number(fromFile)
+  var id = Number(activeWorkspaceId)
+  if (id > 0) return Math.floor((id - 1) / 10) * 10 + 1
+  return 1
+}
+
 // --------------------------------------------------------------- the rows
 
 // Every workspace this monitor should offer: the live ones on it, plus empty
@@ -266,6 +263,9 @@ function monitorSlots(workspaces, monitorName, isPrimary, options) {
   var bound = settings.boundIds || {}
   var reserved = boundElsewhere(bound, monitorName)
   var minimum = Math.max(0, Math.min(MAX_SLOTS, Number(settings.minSpaces) || 0))
+  // Where this monitor's ten workspace ids start. The caller works this out the
+  // way the Omarchy bar does; it is not something Hyprland's rules say.
+  var block = Number(settings.block) > 0 ? Number(settings.block) : 1
   // Spaces this monitor is told to keep, whether or not Hyprland has them.
   var keep = Array.isArray(settings.keep) ? settings.keep : []
   // Slots the user closed on this monitor. The caller has already dropped any
@@ -313,7 +313,6 @@ function monitorSlots(workspaces, monitorName, isPrimary, options) {
   // An empty slot is offered because the plugin asked for it, not because
   // Hyprland leaves a gap: `keep` is the set of spaces the config lists, and
   // minSpaces is a spare-rooms setting on top of that, off by default.
-  var block = monitorBlock(bound, monitorName)
 
   function offer(slot) {
     var wanted = Number(slot)
@@ -363,6 +362,7 @@ function buildRows(config, workspaces, monitorName, isPrimary, options) {
 
   var collected = monitorSlots(workspaces, monitorName, isPrimary, {
     boundIds: settings.boundIds || {},
+    block: settings.block,
     minSpaces: settings.minSpaces,
     keep: keep,
     hidden: settings.hidden || []
@@ -382,6 +382,9 @@ function buildRows(config, workspaces, monitorName, isPrimary, options) {
       label: group.label,
       color: group.color,
       monitor: group.monitor || "",
+      // A group that has never been given a space is a row worth drawing: it is
+      // the thing the user just made and is about to fill.
+      fresh: (group.slots || []).length === 0,
       cards: []
     }
     byGroup[group.name] = row
@@ -411,6 +414,16 @@ function buildRows(config, workspaces, monitorName, isPrimary, options) {
   }
 
   if (loose.cards.length > 0) rows.push(loose)
+
+  // A group whose every space is deleted on this monitor draws nothing here.
+  // It is not an empty picture frame; the space is still on the other screen,
+  // and ↺ on this one brings it back.
+  var visible = []
+  for (var v = 0; v < rows.length; v++) {
+    if (rows[v].kind === "group" && rows[v].cards.length === 0 && !rows[v].fresh) continue
+    visible.push(rows[v])
+  }
+  rows = visible
 
   if (settings.showSpecial !== false && collected.specials.length > 0) {
     var specialRow = { kind: "special", name: "", label: "Scratchpads", color: "", cards: [] }

@@ -136,8 +136,22 @@ made on purpose does not vanish when you look away.
 keeps handing out empty slots until the monitor shows that many.
 
 Groups can be pinned to one monitor (a group that belongs to your ultrawide will
-not clutter the laptop). A group with no spaces on the current monitor still gets
-a slim row, because that is where you would drop one.
+not clutter the laptop). A group pinned to another monitor draws no row here, and
+neither does one whose every space has been deleted on this one — the space is
+still on the other screen, and `↺` on this one brings it back.
+
+### Which block of ten
+
+Hyprland numbers workspaces from one across the whole desktop, so a two-monitor
+setup needs each monitor to own a block of ten: `1–10` here, `11–20` there.
+Omarchy hands those blocks out itself and records the hand-out in
+`~/.local/state/omarchy/monitor-workspaces`, which is what its own bar reads.
+Omission Control reads the same file. Hyprland's *workspace rules* say nothing
+about any of this, and on an Omarchy box there are none, so a plugin that asks
+them comes back with nothing and puts every monitor in block 1 — which is how a
+whole ultrawide can be missing from the view while the bar shows it perfectly.
+If the file has not been written yet, the block a monitor's own focused workspace
+sits in is used instead.
 
 ## Configuration
 
@@ -184,14 +198,17 @@ Settings and groups are stored in `~/.config/omarchy/omission-control.json`:
 | `minSpaces` | 0–10 | empty spaces to keep spare per monitor; 0 means the lists are the whole set |
 
 Writes go through `bin/mc-config`, which writes to a temporary file and renames
-it into place, keeps the copy it replaced as `omission-control.json.bak`, and
-refuses any path that is not inside `~/.config`. Nothing is written until the
-file has been read once, so a plugin that has not loaded yet cannot blank your
-groups.
+it into place, refuses any path that is not inside `~/.config`, and holds an
+advisory lock while it does, so two things editing the file at once cannot both
+report success while one of their edits vanishes. The copy being replaced is kept
+as `omission-control.json.bak`, and the two before that as `.bak.1` and `.bak.2`.
 
-Editing the file by hand is fine. A rename-based write is invisible to a file
-watcher, so the file is read again every time the overlay opens; a script that
-edits it while the overlay is shut is picked up on the next open.
+Nothing is written until the file has been read once, and a file that is not a
+JSON object is not written over at all: a config that cannot be parsed is reported
+and left alone, because an empty table written over a good one is how groups
+disappear. A write that fails is retried on the next change rather than believed.
+
+Editing the file by hand is fine — changes are picked up as they happen.
 
 `name` is the stable id (what scripts address); `label` is what you see. Rename
 freely, the id does not move. `spaces` holds the names of spaces that are in no

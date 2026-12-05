@@ -57,7 +57,7 @@ PanelWindow {
         ? workspace.toplevels.values : []
       if (toplevels.length > 0) busy[Number(workspace.id)] = true
     }
-    var block = Model.monitorBlock(surface.overview.boundIds, surface.monitorName)
+    var block = surface.overview.blockForMonitor(surface.monitorName)
     return closed.filter(function (slot) { return !busy[block + Number(slot) - 1] })
   }
 
@@ -69,6 +69,7 @@ PanelWindow {
   readonly property var rows: Model.buildRows(surface.overview.config, Hyprland.workspaces,
     surface.monitorName, surface.primary, {
       boundIds: surface.overview.boundIds,
+      block: surface.overview.blockForMonitor(surface.monitorName),
       minSpaces: surface.settings.minSpaces,
       showEmpty: surface.settings.empty,
       showSpecial: surface.settings.special,
@@ -111,10 +112,19 @@ PanelWindow {
   property int rowIndex: 0
   property int colIndex: 0
 
-  /// Which group / space has an open rename field. editingSpace 0 means none,
-  /// since slot numbers start at 1.
+  /// The rename field, if one is open. A group is named and a space is numbered,
+  /// and Default is a row named "" like any other, so "nothing is being
+  /// renamed" needs its own flag rather than a sentinel a real row could also
+  /// have had — which made Default and Scratchpads look permanently mid-rename.
+  property bool editing: false
+  /// "group" or "space".
+  property string editingKind: ""
   property string editingGroup: ""
   property int editingSpace: 0
+  /// What has been typed so far. Rows are rebuilt whenever a window opens or
+  /// closes, and a field rebuilt from the stored name would lose the half of the
+  /// name being typed, and the cursor with it.
+  property string editingText: ""
 
   /// Which space has its "move to another group" menu open (0 means none).
   property int movingSlot: 0
@@ -126,6 +136,15 @@ PanelWindow {
   function registerCard(index, item) {
     var next = surface.cards.slice()
     next[index] = item
+    surface.cards = next
+  }
+
+  /// A card being torn down has to leave, or the hit test walks a destroyed
+  /// object the first time a drag crosses a rebuilt row.
+  function deregisterCard(index, item) {
+    if (surface.cards[index] !== item) return
+    var next = surface.cards.slice()
+    delete next[index]
     surface.cards = next
   }
 
@@ -171,6 +190,13 @@ PanelWindow {
     if (surface.rowIndex >= rows.length) return null
     var cards = rows[surface.rowIndex].cards
     return surface.colIndex < cards.length ? cards[surface.colIndex] : null
+  }
+
+  /// The row the selection is on, or nothing when the selection has fallen off
+  /// the end of a list that has just been rebuilt.
+  function currentRow() {
+    var rows = surface.layout ? surface.layout.rows : []
+    return surface.rowIndex < rows.length ? rows[surface.rowIndex] : null
   }
 
   function selectRow(index) {
@@ -254,31 +280,51 @@ PanelWindow {
 
   function beginGroupRename(rowData) {
     if (!rowData || rowData.kind !== "group") return
-    // Clear first, so the field being replaced is torn down before the new one
-    // opens rather than in the middle of it.
-    surface.editingSpace = 0
-    surface.editingGroup = ""
+    // Clear the previous target before the new field is built, but leave the
+    // keyboard where the new field is putting it.
+    surface.cancelEdit(true)
+    // Everything the field reads has to be in place before `editing` flips:
+    // that is the property the row's rename Loader watches, and a Loader builds
+    // its item the moment it turns true, in this same statement. Fill the buffer
+    // afterwards and the field is built reading the empty buffer the clear just
+    // left behind, which shows as a rename field with nothing in it.
+    surface.editingKind = "group"
     surface.editingGroup = rowData.name
+    surface.editingText = rowData.label
+    surface.editing = true
   }
 
   function beginSpaceRename(cardData) {
-    if (!cardData) return
-    surface.editingGroup = ""
-    surface.editingSpace = 0
-    surface.editingSpace = cardData.slot
+    if (!cardData || cardData.special) return
+    surface.cancelEdit(true)
+    // Same order as a group rename: the buffer first, then the flag that builds
+    // the field.
+    surface.editingKind = "space"
     surface.editingGroup = cardData.groupName
+    surface.editingSpace = cardData.slot
+    surface.editingText = cardData.label
+    surface.editing = true
   }
 
-  function cancelEdit() {
+  /// Closing a rename hands the keyboard back to the arrow-key handler, which
+  /// is what a finished or abandoned name means. When a rename is opening, though,
+  /// that hand-back must not happen: it is deferred, and by the time it runs the
+  /// new field has taken focus, so it would yank the keyboard away from the field
+  /// being opened and the field would cancel its own edit.
+  function cancelEdit(keepFocusAway) {
+    surface.editing = false
+    surface.editingKind = ""
     surface.editingGroup = ""
     surface.editingSpace = 0
+    surface.editingText = ""
+    if (keepFocusAway === true) return
     Qt.callLater(function () { keys.forceActiveFocus() })
   }
 
   /// Clicking anything that is not the field being edited abandons the edit,
   /// the way a rename behaves on a Mac. Returns true when there was one.
   function cancelEditIfAny() {
-    if (surface.editingGroup === "" && surface.editingSpace === 0) return false
+    if (!surface.editing) return false
     surface.cancelEdit()
     return true
   }
@@ -287,9 +333,10 @@ PanelWindow {
   /// field can still be double-clicked or dragged. Returns true when the click
   /// was spent abandoning somebody else's edit.
   function abandonEditUnless(slot, group) {
-    var own = (surface.editingSpace !== 0 && surface.editingSpace === Number(slot))
-      || (surface.editingGroup !== "" && surface.editingGroup === group)
-    if (own) return false
+    if (!surface.editing) return false
+    if (surface.editingKind === "space" && surface.editingSpace === Number(slot)
+        && surface.editingGroup === group) return false
+    if (surface.editingKind === "group" && surface.editingGroup === group) return false
     return surface.cancelEditIfAny()
   }
 
@@ -345,15 +392,17 @@ PanelWindow {
 
   function commitGroupName(label) {
     var name = surface.editingGroup
+    var mine = surface.editing && surface.editingKind === "group"
     surface.cancelEdit()
-    if (name !== "") surface.overview.renameGroup(name, label)
+    if (mine) surface.overview.renameGroup(name, label)
   }
 
   function commitSpaceName(label) {
     var group = surface.editingGroup
     var slot = surface.editingSpace
+    var mine = surface.editing && surface.editingKind === "space"
     surface.cancelEdit()
-    if (slot !== 0) surface.overview.setSpaceName(group, slot, label)
+    if (mine && slot !== 0) surface.overview.setSpaceName(group, slot, label)
   }
 
   // ------------------------------------------------------------- window state
@@ -613,10 +662,13 @@ PanelWindow {
       }
 
       if (overview.filtering) {
+        // The filter is typed through here rather than into the field in the
+        // header, which is only a display: a field that took focus would eat
+        // every arrow key and the overlay would go dead.
         if (event.key === Qt.Key_Backspace) {
           overview.filterText = overview.filterText.slice(0, -1)
           if (overview.filterText === "") overview.filtering = false
-        } else if (event.text !== "") {
+        } else if (event.text !== "" && !(event.modifiers & Qt.ControlModifier)) {
           overview.filterText += event.text
         }
         event.accepted = true
@@ -653,22 +705,30 @@ PanelWindow {
         overview.newGroup("")
         event.accepted = true
         break
-      case Qt.Key_R:
-        surface.beginGroupRename(surface.layout.rows[surface.rowIndex])
+      case Qt.Key_R: {
+        var renameRow = surface.currentRow()
+        if (renameRow && renameRow.kind === "group") surface.beginGroupRename(renameRow)
         event.accepted = true
         break
+      }
       case Qt.Key_M:
         if (surface.isMoving(surface.currentCard())) surface.closeMoveMenu()
         else surface.beginMoveMenu(surface.currentCard())
         event.accepted = true
         break
-      case Qt.Key_X:
-        if (surface.layout.rows[surface.rowIndex].kind === "group")
-          overview.requestRemoveGroup(surface.layout.rows[surface.rowIndex].name, surface.monitorName)
+      case Qt.Key_X: {
+        // Delete the whole group, but only when the selection is on one: on the
+        // Default row or the Scratchpads row there is no group to delete, and
+        // reaching past the end of the list would throw.
+        var groupRow = surface.currentRow()
+        if (groupRow && groupRow.kind === "group")
+          overview.requestRemoveGroup(groupRow.name, surface.monitorName)
         event.accepted = true
         break
+      }
       case Qt.Key_Delete:
-      case Qt.Key_Backspace:
+        // Delete only. Backspace is taken by the filter, and a key that both
+        // deleted a space and erased filter text would be a bad bargain.
         surface.requestDeleteSpace(surface.currentCard())
         event.accepted = true
         break

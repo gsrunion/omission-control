@@ -156,17 +156,33 @@ describe('geometry', () => {
     assert.equal(frame.height, 1080);
   });
 
-  it('converts physical geometry to a 0..1 rect inside a monitor', () => {
+  it('converts physical geometry to 0..1 rect inside a monitor', () => {
     const rect = M.windowRect({ at: [960, 600], size: [960, 600] }, FRAME);
     assert.equal(rect.x, 0.5);
     assert.equal(rect.y, 0.5);
     assert.equal(rect.width, 0.5);
   });
 
-  it('picks a grid that fits', () => {
-    const grid = M.bestGrid(6, 16 / 10, 1600, 900, 20, 560);
-    assert.ok(grid.columns >= 3);
-    assert.ok(grid.cardWidth > 0);
+  it('reads the block Omarchy handed each monitor', () => {
+    // The state file the bar reads too: index, connector, description, tabs.
+    const blocks = M.parseMonitorBlocks(
+      '0\teDP-1\tBuilt-in display\n1\tHDMI-A-1\tUltrawide\n2\t\t\n');
+    deep(blocks, { 'eDP-1': 1, 'HDMI-A-1': 11 });
+
+    // A monitor the file has not reached yet falls back to where its own
+    // workspace happens to be, and only then to the first block.
+    assert.equal(M.blockFor(blocks, 'eDP-1', 99), 1);
+    assert.equal(M.blockFor(blocks, 'HDMI-A-1', 99), 11);
+    assert.equal(M.blockFor(blocks, 'DP-1', 24), 21);
+    assert.equal(M.blockFor(blocks, 'DP-1', 0), 1);
+    assert.equal(M.blockFor(null, 'DP-1', undefined), 1);
+  });
+
+  it('uses the block it is given for a monitor', () => {
+    const workspaces = { values: [workspace(12, 'HDMI-A-1')] };
+    const slots = M.monitorSlots(workspaces, 'HDMI-A-1', false, { block: 11 }).slots;
+    deep(slots.map(s => s.slot), [2]);
+    deep(slots.map(s => s.id), [12]);
   });
 });
 

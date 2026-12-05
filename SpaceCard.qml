@@ -33,12 +33,21 @@ Rectangle {
     && card.overview.dragKind === "space"
     && card.cardData.slot !== card.overview.dragSlot
   readonly property bool held: card.overview.dragKind === "space" && card.overview.dragSlot === card.cardData.slot
-  readonly property bool renaming: card.surface.editingSpace === card.cardData.slot
+  readonly property bool renaming: card.surface.editing
+    && card.surface.editingKind === "space"
+    && card.surface.editingSpace === card.cardData.slot
     && card.surface.editingGroup === card.cardData.groupName
 
   readonly property real stripHeight: Math.max(Style.space(18), Style.font.body + Style.space(8))
 
   z: card.surface.isMoving(card.cardData) ? 20 : 0
+
+  // A drag has to be able to ask what is under the pointer, and the only list
+  // worth walking is the cards this surface has drawn. A rebuilt model reuses
+  // delegates with new numbers, so the registration follows the number.
+  Component.onCompleted: card.surface.registerCard(card.flatIndex, card)
+  onFlatIndexChanged: card.surface.registerCard(card.flatIndex, card)
+  Component.onDestruction: card.surface.deregisterCard(card.flatIndex, card)
 
   radius: Style.cornerRadius
   color: Util.alpha(Color.background, card.overview.settings.wallpaper ? 0.55 : 0.85)
@@ -118,7 +127,9 @@ Rectangle {
 
       sourceComponent: TextField {
         id: editor
-        text: card.cardData.label
+        // What has been typed, not what is stored: the rows are rebuilt when a
+        // window opens or closes and the field is rebuilt with them.
+        text: card.surface.editingText
         color: Color.menu.text
         font.family: Style.font.menuFamily
         font.pixelSize: Style.font.body
@@ -128,6 +139,7 @@ Rectangle {
         // accepted alone. Losing focus is what a click outside amounts to, and
         // that is the only thing left to cancel the name.
         property bool done: false
+        onTextEdited: card.surface.editingText = text
         onAccepted: {
           done = true
           card.surface.commitSpaceName(text)
@@ -142,11 +154,15 @@ Rectangle {
         // field that was just opened and loop the card's binding.
         onActiveFocusChanged: {
           if (activeFocus || done) return
-          if (card.surface.editingSpace === card.cardData.slot
-              && card.surface.editingGroup === card.cardData.groupName)
+          // Only this field may cancel this edit: when another field opens, the
+          // one being torn down loses focus as part of that, and cancelling
+          // there would close the field that was just opened and loop the
+          // card's binding.
+          if (card.renaming)
             card.surface.cancelEdit()
         }
         Component.onCompleted: {
+          card.surface.registerCard(card.flatIndex, card)
           forceActiveFocus()
           // Select the whole name so typing replaces it, which is what a rename
           // on a Mac does; a bare cursor just inserts.
@@ -403,7 +419,6 @@ Rectangle {
     // Live previews: each window drawn where it really sits.
     Repeater {
       model: card.settings.previews === "live" ? card.windows : []
-
       delegate: WindowTile {
         required property var modelData
         x: body.width * modelData.rect.x
@@ -416,16 +431,18 @@ Rectangle {
       }
     }
 
-    // Icons: a grid of whatever is open, no live capture.
+    // Icons: a grid of whatever is open, no live capture. With previews off the
+    // card is the strip and nothing more, which is what makes a screenful of
+    // groups readable.
     Grid {
       anchors.fill: parent
       anchors.margins: Style.spacing.xs
-      visible: card.settings.previews !== "live"
+      visible: card.settings.previews === "icon"
       columns: Math.max(1, Math.floor(body.width / Style.space(40)))
       spacing: Style.spacing.sm
 
       Repeater {
-        model: card.settings.previews === "live" ? [] : card.windows
+        model: card.settings.previews === "icon" ? card.windows : []
 
         delegate: Image {
           required property var modelData

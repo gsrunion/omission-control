@@ -8,19 +8,27 @@ has to be JSON of a sane size, and the file is replaced atomically so a crash
 mid-write cannot leave a half-written config behind.
 
   mc-config write <path>   read JSON from stdin, replace <path>
-  mc-config check <path>   report whether <path> parses
+  mc-config check <path>   report whether <path> parses as a config
+
+Writes are serialised with an advisory lock on <path>.lock, so two writers
+read-modify-writing at the same time cannot each believe they succeeded while
+all but one of their edits vanish. The copy being replaced is kept, and the
+copy before that, and the copy before that: .bak, .bak.1, .bak.2.
 
 Prints one JSON object: {"status": "ok"} or {"status": "error", "reason": ...}.
 
 Copyright 2026 Steve Runion. SPDX-License-Identifier: MIT
 """
 
+import fcntl
 import json
 import os
+import shutil
 import sys
 import tempfile
 
 MAX_BYTES = 1 << 20  # 1 MiB is enormous for a group table; anything bigger is a bug
+BACKUPS = 3  # .bak, .bak.1, .bak.2
 
 
 def fail(reason):
@@ -65,6 +73,18 @@ def read_stdin():
     return data.decode("utf-8", errors="strict")
 
 
+def rotate_backups(path):
+    """Shift .bak -> .bak.1 -> .bak.2 so a bad write is not the last word."""
+    for index in range(BACKUPS - 1, 0, -1):
+        older = "%s.%d" % (path + ".bak", index)
+        newer = "%s.%d" % (path + ".bak", index - 1)
+        if os.path.exists(newer):
+            try:
+                shutil.copyfile(newer, older)
+            except OSError:
+                pass
+
+
 def write(path):
     raw = read_stdin()
     try:
@@ -79,45 +99,77 @@ def write(path):
     directory = os.path.dirname(path)
     os.makedirs(directory, exist_ok=True)
 
-    handle, temporary = tempfile.mkstemp(dir=directory, prefix=".mc-", suffix=".tmp")
+    # Every writer takes this lock before reading the file it is about to
+    # replace, which is the only way a read-modify-write cycle from two places
+    # cannot both report success while one of them silently wins.
     try:
-        with os.fdopen(handle, "w", encoding="utf-8") as stream:
-            stream.write(text)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.chmod(temporary, 0o644)
+        lock = open(path + ".lock", "w", encoding="utf-8")
+    except OSError as error:
+        return fail("cannot open lock: %s" % error)
 
-        # Keep the copy being replaced. A bad write is easy to make and hard to
-        # notice, and a group nobody can get back is a bad way to find out.
-        if os.path.exists(path):
+    try:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+
+        handle, temporary = tempfile.mkstemp(dir=directory, prefix=".mc-", suffix=".tmp")
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                stream.write(text)
+                stream.flush()
+                os.fsync(stream.fileno())
+
+            # A config the user made private stays private.
+            mode = 0o644
+            if os.path.exists(path):
+                try:
+                    mode = os.stat(path).st_mode & 0o777
+                except OSError:
+                    pass
+            os.chmod(temporary, mode)
+
+            # Keep the copy being replaced. A bad write is easy to make and hard
+            # to notice, and a group nobody can get back is a bad way to find out.
+            if os.path.exists(path):
+                try:
+                    with open(path, "r", encoding="utf-8") as source:
+                        previous = source.read()
+                    if previous.strip() and previous != text:
+                        rotate_backups(path)
+                        handle, backup = tempfile.mkstemp(
+                            dir=directory, prefix=".mc-bak-", suffix=".tmp")
+                        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                            stream.write(previous)
+                            stream.flush()
+                            os.fsync(stream.fileno())
+                        os.chmod(backup, mode)
+                        os.replace(backup, path + ".bak")
+                except OSError:
+                    pass
+
+            os.replace(temporary, path)
+        except OSError as error:
             try:
-                with open(path, "r", encoding="utf-8") as source:
-                    previous = source.read()
-                if previous.strip() and previous != text:
-                    with open(path + ".bak", "w", encoding="utf-8") as backup:
-                        backup.write(previous)
+                os.unlink(temporary)
             except OSError:
                 pass
-
-        os.replace(temporary, path)
-    except OSError as error:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
-        return fail("write failed: %s" % error)
+            return fail("write failed: %s" % error)
+    finally:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        lock.close()
 
     return ok(path=path, bytes=len(text.encode("utf-8")))
 
 
 def check(path):
+    """A config has to parse *and* be an object, which is what write demands."""
     if not os.path.exists(path):
         return ok(path=path, exists=False)
     try:
         with open(path, encoding="utf-8") as stream:
-            json.load(stream)
+            payload = json.load(stream)
     except (OSError, ValueError) as error:
         return fail("unreadable: %s" % error)
+    if not isinstance(payload, dict):
+        return fail("not a config: expected a JSON object")
     return ok(path=path, exists=True)
 
 

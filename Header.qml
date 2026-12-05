@@ -42,7 +42,11 @@ Item {
       textFormat: Text.PlainText
     }
 
-    // The search box only exists while it is being typed in.
+    // The search box only exists while it is being typed in, and it is a
+    // display, not the thing being typed into: the overlay's own key handler
+    // reads the keystrokes. A field that grabbed focus here would swallow every
+    // arrow key and the keyboard navigation would be dead the moment anyone
+    // pressed /.
     Loader {
       anchors.verticalCenter: parent.verticalCenter
       active: header.overview.filtering
@@ -65,9 +69,8 @@ Item {
           color: Color.menu.text
           font.family: Style.font.menuFamily
           font.pixelSize: Style.font.body
-          selectByMouse: true
-          onTextEdited: header.overview.filterText = text
-          Component.onCompleted: forceActiveFocus()
+          readOnly: true
+          focus: false
         }
       }
     }

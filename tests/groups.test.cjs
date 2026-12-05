@@ -44,7 +44,8 @@ describe('normalize', () => {
     });
     deep(result.problems, []);
     assert.equal(result.config.groups[0].name, 'work');
-    assert.equal(result.config.settings.previews, 'icons');
+    // "icons" was the old spelling and is in people's configs; it means icon.
+    assert.equal(result.config.settings.previews, 'icon');
     assert.equal(result.config.settings.minSpaces, 6);
     assert.equal(result.config.settings.density, 'comfortable');
     assert.equal(result.config.groups[0].names['1'], 'pi');
@@ -79,6 +80,18 @@ describe('normalize', () => {
     deep(G.parseConfig('null').config.groups, []);
     deep(G.parseConfig('[1,2]').config.groups, []);
     assert.equal(G.parseConfig('{"groups":"nope"}').problems.length, 1);
+  });
+
+  // A file the plugin cannot read is not the same as a file with nothing in it,
+  // and saying so is what keeps a broken file from being overwritten with an
+  // empty group table.
+  it('says which files it cannot read at all', () => {
+    assert.equal(G.parseConfig('{ not json').usable, false);
+    assert.equal(G.parseConfig('[1,2]').usable, false);
+    assert.equal(G.parseConfig('{}').usable, true);
+    assert.equal(G.parseConfig('{"groups":[]}').usable, true);
+    assert.equal(G.parseConfig('{"groups":"nope"}').usable, true);
+    assert.ok(G.parseConfig('[1,2]').problems.length > 0);
   });
 
   it('round-trips through serialize', () => {
@@ -231,24 +244,37 @@ describe('closing spaces', () => {
     spaces: { '7': 'the CAD one' }
   }).config;
 
-  it('takes the space out of its group and records it per monitor', () => {
+  // Deleting a space on one screen does not take it away from the other, so
+  // the slot stays in the set and the monitor's hidden list is what hides it.
+  // Only a group pinned to the monitor it was deleted on loses it for good.
+  it('hides the space on that monitor and leaves the group alone', () => {
     const result = G.hideSlot(base(), 'eDP-1', 2);
     assert.equal(result.problem, '');
-    deep(G.findGroup(result.config, 'work').slots, [1, 3]);
+    deep(G.findGroup(result.config, 'work').slots, [1, 2, 3]);
     deep(G.hiddenSlots(result.config, 'eDP-1'), [2]);
     deep(G.hiddenSlots(result.config, 'HDMI-A-1'), []);
   });
 
-  it('deletes the group when its last space goes', () => {
-    const result = G.hideSlot(base(), 'eDP-1', 4);
+  it('dissolves a group pinned to that monitor when its last space goes', () => {
+    const pinned = G.normalize({
+      groups: [{ name: 'comms', label: 'Comms', slots: [4], monitor: 'eDP-1' }]
+    }).config
+    const result = G.hideSlot(pinned, 'eDP-1', 4);
     assert.equal(G.findGroup(result.config, 'comms'), null);
     deep(G.hiddenSlots(result.config, 'eDP-1'), [4]);
   });
 
-  it('forgets the name it was given', () => {
+  it('keeps a group that belongs to every monitor, and its space with it', () => {
+    const result = G.hideSlot(base(), 'eDP-1', 4);
+    deep(G.findGroup(result.config, 'comms').slots, [4]);
+    deep(G.hiddenSlots(result.config, 'eDP-1'), [4]);
+  });
+
+  it('keeps the name a deleted space was given', () => {
     const named = G.setSpaceName(base(), '', 7, 'the CAD one').config;
     const result = G.hideSlot(named, 'eDP-1', 7);
-    assert.equal(G.unassignedLabel(result.config, 7), '');
+    assert.equal(G.unassignedLabel(result.config, 7), 'the CAD one');
+    assert.equal(G.unassignedLabel(G.showSlot(result.config, 'eDP-1', 7).config, 7), 'the CAD one');
   });
 
   it('refuses a monitor it cannot name and a slot that is not one', () => {
@@ -317,27 +343,39 @@ describe('names from the command line', () => {
   });
 });
 
-describe('a claimed space is not a deleted one', () => {
+describe('a claimed space and a deleted space', () => {
   const base = () => G.normalize({
     groups: [{ name: 'work', label: 'Work', slots: [1] }],
     hidden: { 'eDP-1': [1, 2, 6], 'HDMI-A-1': [1] }
   }).config;
 
-  it('forgets a deletion for a space a group holds', () => {
-    deep(base().hidden, { 'eDP-1': [2, 6] });
+  // Reading the file is not allowed to change what the user deleted: a group
+  // may hold a space that is deleted on one monitor, and the hidden list is
+  // what keeps it off that one screen.
+  it('leaves deletions alone when it reads', () => {
+    deep(base().hidden, { 'eDP-1': [1, 2, 6], 'HDMI-A-1': [1] });
   });
 
+  // Claiming a space is different: it is put back on every screen at once.
   it('reveals a space that is moved into a group', () => {
-    deep(G.assignSlot(base(), 2, 'work').config.hidden, { 'eDP-1': [6] });
+    deep(G.assignSlot(base(), 2, 'work').config.hidden, { 'eDP-1': [1, 6], 'HDMI-A-1': [1] });
   });
 
   it('reveals the space a plus button hands to a group', () => {
-    deep(G.addSpace(base(), 'work').config.hidden, { 'eDP-1': [6] });
+    deep(G.addSpace(base(), 'work').config.hidden, { 'eDP-1': [1, 6], 'HDMI-A-1': [1] });
   });
 
   it('leaves a deleted space deleted while nothing claims it', () => {
     const config = G.normalize({ groups: [], hidden: { 'eDP-1': [6] } }).config;
     deep(config.hidden, { 'eDP-1': [6] });
+  });
+
+  it('does not hand the monitor back a space it deleted', () => {
+    // The plus button passes the deleted slots in with the busy ones so the
+    // space it adds is one the screen is not hiding.
+    const config = G.normalize({ groups: [], defaultSlots: [], hidden: { 'eDP-1': [1, 2] } }).config;
+    deep(G.addSpace(config, '', [1, 2]).config.defaultSlots, [3]);
+    deep(G.addSpace(config, '', [1, 2]).config.hidden, { 'eDP-1': [1, 2] });
   });
 });
 
@@ -407,14 +445,35 @@ describe('the set of spaces is the plugin\'s, not Hyprland\'s', () => {
     deep(result.config.defaultSlots, []);
   });
 
-  it('deleting a space takes it out of the set; restoring puts it back', () => {
+  it('deleting a space hides it on that monitor and keeps it in the set', () => {
+    // Deleting on one screen must not take the space away from another, so the
+    // slot stays where it is and the monitor's hidden list is what hides it.
     const gone = G.hideSlot(base(), 'eDP-1', 6);
-    deep(gone.config.defaultSlots, []);
+    deep(gone.config.defaultSlots, [6]);
     deep(gone.config.hidden['eDP-1'], [6]);
 
     const back = G.showSlot(gone.config, 'eDP-1', 6);
     deep(back.config.defaultSlots, [6]);
     deep(back.config.hidden, {});
+  });
+
+  it('takes a space out of a group pinned to that monitor, and dissolves it', () => {
+    const config = G.normalize({
+      groups: [{ name: 'cad', label: 'CAD', slots: [4], monitor: 'eDP-1' }]
+    }).config;
+    const gone = G.hideSlot(config, 'eDP-1', 4);
+    deep(gone.config.groups, []);
+    deep(gone.config.hidden['eDP-1'], [4]);
+  });
+
+  it('leaves a group pinned to another monitor alone', () => {
+    const config = G.normalize({
+      groups: [{ name: 'cad', label: 'CAD', slots: [4], monitor: 'HDMI-A-1' }]
+    }).config;
+    const gone = G.hideSlot(config, 'eDP-1', 4);
+    deep(G.findGroup(gone.config, 'cad').slots, [4]);
+    deep(gone.config.hidden['eDP-1'], [4]);
+    deep(gone.config.hidden['HDMI-A-1'], undefined);
   });
 
   it('round-trips Default through the file', () => {

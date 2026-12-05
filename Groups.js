@@ -27,7 +27,7 @@ var MAX_LABEL = 32
 var MAX_NAME = 32
 
 var SETTINGS = {
-  previews: ["live", "icons"],
+  previews: ["live", "icon", "off"],
   titles: [true, false],
   wallpaper: [true, false],
   empty: [true, false],
@@ -195,6 +195,9 @@ function sanitizeSettings(raw) {
     // Settings also arrive from the CLI, where everything is a string.
     if (value === "true") value = true
     else if (value === "false") value = false
+    // "icons" was the value for a while and is in people's configs and shell
+    // history; it means the same thing.
+    if (key === "previews" && value === "icons") value = "icon"
     if (SETTINGS[key].indexOf(value) !== -1) out[key] = value
   }
   var min = Math.round(Number(raw.minSpaces))
@@ -234,8 +237,15 @@ function sanitizeGroup(raw, index, problems) {
 // produce something usable plus a list of what was dropped.
 function normalize(raw) {
   var problems = []
-  if (!raw || typeof raw !== "object") {
-    return { config: defaultConfig(), problems: ["config is not an object; using defaults"] }
+  // An array parses as an object in JavaScript, and a config that is an array
+  // is a broken file rather than an empty one: saying so is the difference
+  // between "the plugin could not read your groups" and quietly drawing none.
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {
+      config: defaultConfig(),
+      problems: ["config is not a JSON object; keeping the file alone"],
+      usable: false
+    }
   }
 
   var config = {
@@ -289,18 +299,11 @@ function normalize(raw) {
     problems.push("more groups than " + MAX_GROUPS + "; the extras were dropped")
   }
 
-  // A space a group holds is on the grid, so it cannot also be deleted: the
-  // group wins and the deletion is forgotten, on every monitor.
-  var monitors = Object.keys(config.hidden)
-  for (var m = 0; m < monitors.length; m++) {
-    var left = config.hidden[monitors[m]].filter(function (slot) {
-      return claimed[slot] === undefined
-    })
-    if (left.length > 0) config.hidden[monitors[m]] = left
-    else delete config.hidden[monitors[m]]
-  }
-
-  return { config: config, problems: problems }
+  // Nothing here forgets a deleted space: a slot a group holds may still be
+  // deleted on one monitor, and clearing hidden entries that look claimed would
+  // undo that on every read. Claiming a slot clears its deletion where it
+  // happens, in assignSlot and addSpace.
+  return { config: config, problems: problems, usable: true }
 }
 
 function parseConfig(textValue) {
@@ -308,7 +311,11 @@ function parseConfig(textValue) {
   try {
     raw = JSON.parse(textValue)
   } catch (error) {
-    return { config: defaultConfig(), problems: ["config is not valid JSON; using defaults"] }
+    return {
+      config: defaultConfig(),
+      problems: ["config is not valid JSON; keeping the file alone"],
+      usable: false
+    }
   }
   return normalize(raw)
 }
@@ -694,14 +701,20 @@ function hideSlot(config, monitorName, slot) {
       keep.push(group)
       continue
     }
+    // Deleting a space on one screen does not take it away from another. A
+    // group pinned to this monitor loses the slot for good (and dissolves if
+    // that was its last); a group that belongs to every monitor keeps it and
+    // simply does not draw it here, which is what the hidden list is for.
+    if (group.monitor !== monitor) {
+      keep.push(group)
+      continue
+    }
     group.slots = group.slots.filter(function (value) { return value !== slot })
     if (group.names) delete group.names[String(slot)]
     // A group with no spaces left is not a mode of operation any more.
     if (group.slots.length > 0) keep.push(group)
   }
   next.groups = keep
-  dropFromDefault(next, slot)
-  if (next.spaces) delete next.spaces[String(slot)]
   addHidden(next, monitor, slot)
   return { config: next, problem: "" }
 }

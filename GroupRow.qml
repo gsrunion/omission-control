@@ -24,8 +24,9 @@ Item {
   readonly property var overview: row.surface.overview
 
   readonly property bool isGroup: row.rowData.kind === "group"
-  readonly property bool renaming: row.surface.editingGroup === row.rowData.name
-    && row.surface.editingSpace === 0
+  readonly property bool renaming: row.surface.editing
+    && row.surface.editingKind === "group"
+    && row.surface.editingGroup === row.rowData.name
   readonly property bool dropRow: row.overview.dragging && row.overview.dragKind === "space"
     && row.overview.dropSurface === row.surface && row.overview.dropIndex >= 0
 
@@ -94,7 +95,9 @@ Item {
         sourceComponent: TextField {
           id: editor
           width: parent ? parent.width : 0
-          text: row.rowData.label
+          // What has been typed, not what is stored: the rows are rebuilt when a
+          // window opens or closes and the field is rebuilt with them.
+          text: row.surface.editingText
           color: Color.menu.text
           font.family: Style.font.menuFamily
           font.pixelSize: Style.font.body
@@ -105,6 +108,7 @@ Item {
           // accepted alone. Losing focus is what a click outside amounts to, and
           // that is the only thing left to cancel the name.
           property bool done: false
+          onTextEdited: row.surface.editingText = text
           onAccepted: {
             done = true
             row.surface.commitGroupName(text)
@@ -119,8 +123,10 @@ Item {
           // close the field that was just opened and loop the row's binding.
           onActiveFocusChanged: {
             if (activeFocus || done) return
-            if (row.surface.editingGroup === row.rowData.name
-                && row.surface.editingSpace === 0)
+            // Only this field may cancel this edit: when another field opens,
+            // the one being torn down loses focus as part of that, and
+            // cancelling there would close the field that was just opened.
+            if (row.renaming)
               row.surface.cancelEdit()
           }
           Component.onCompleted: {
