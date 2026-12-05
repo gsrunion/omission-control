@@ -5,7 +5,7 @@ import Quickshell
 import qs.Commons
 import qs.Ui
 
-/// One row of Mission Control: a group on the left, its spaces to the right.
+/// One row of Omission Control: a group on the left, its spaces to the right.
 ///
 /// The label box is also where the group is edited — renamed in place, given
 /// another space, or deleted — so a group never needs a dialog of its own.
@@ -31,7 +31,8 @@ Item {
 
   // A group whose spaces all live on another monitor still gets a row, but a
   // slim one: it is a place to drop a space, not an empty picture frame.
-  readonly property real compactHeight: Math.max(Style.space(44), buttons.implicitHeight + Style.space(10))
+  readonly property real compactHeight: Math.max(Style.space(44),
+    names.implicitHeight + buttons.implicitHeight + Style.space(18))
   readonly property real rowHeight: row.rowData.cards.length > 0 ? row.cardHeight : row.compactHeight
 
   height: row.rowHeight
@@ -63,11 +64,13 @@ Item {
     }
 
     Column {
+      id: names
       anchors.left: swatch.right
       anchors.leftMargin: Style.spacing.sm
-      anchors.right: buttons.left
+      anchors.right: parent.right
       anchors.rightMargin: Style.spacing.sm
-      anchors.verticalCenter: parent.verticalCenter
+      anchors.top: parent.top
+      anchors.topMargin: Style.spacing.xs
       spacing: Style.spacing.xxs
 
       Loader {
@@ -82,8 +85,15 @@ Item {
           font.pixelSize: Style.font.body
           font.bold: true
           selectByMouse: true
-          onAccepted: row.surface.commitGroupName(text)
-          onEditingFinished: row.surface.commitGroupName(text)
+          property bool committed: false
+          onAccepted: {
+            committed = true
+            row.surface.commitGroupName(text)
+          }
+          // Focus going away means the click landed elsewhere: throw the name
+          // away rather than keep half of what was typed.
+          onEditingFinished: if (!committed) row.surface.cancelEdit()
+          onActiveFocusChanged: if (!activeFocus && !committed) row.surface.cancelEdit()
           Keys.onEscapePressed: row.surface.cancelEdit()
           Component.onCompleted: forceActiveFocus()
         }
@@ -103,41 +113,11 @@ Item {
 
       Text {
         width: parent.width
-        text: row.rowData.kind !== "group" ? String(row.rowData.cards.length)
-          : row.rowData.cards.length + (row.rowData.cards.length === 1 ? " space" : " spaces")
+        text: row.rowData.cards.length + (row.rowData.cards.length === 1 ? " space" : " spaces")
         color: Util.alpha(Color.menu.text, 0.5)
         font.family: Style.font.menuFamily
         font.pixelSize: Style.font.caption
         textFormat: Text.PlainText
-      }
-    }
-
-    Row {
-      id: buttons
-      anchors.right: parent.right
-      anchors.rightMargin: Style.spacing.xs
-      anchors.verticalCenter: parent.verticalCenter
-      spacing: Style.spacing.xxs
-      visible: row.isGroup
-
-      IconButton {
-        glyph: "\u{f067}"
-        tip: "Add a space to this group"
-        onClicked: row.overview.addSpace(row.rowData.name)
-      }
-
-      IconButton {
-        glyph: "\u{f068}"
-        tip: "Take this group's last space back"
-        enabled: row.rowData.cards.length > 1
-        onClicked: row.overview.removeSpace(row.rowData.name, row.rowData.cards[row.rowData.cards.length - 1].slot)
-      }
-
-      IconButton {
-        glyph: "\u{f1f8}"
-        danger: true
-        tip: "Delete this group (its spaces stay)"
-        onClicked: row.overview.removeGroup(row.rowData.name)
       }
     }
 
@@ -146,8 +126,63 @@ Item {
       acceptedButtons: Qt.LeftButton
       hoverEnabled: true
       cursorShape: Qt.PointingHandCursor
-      onClicked: row.surface.selectRow(row.rowIndex)
+      onClicked: {
+        if (row.surface.cancelEditIfAny()) return
+        row.surface.closeMoveMenu()
+        row.surface.selectRow(row.rowIndex)
+      }
       onDoubleClicked: if (row.isGroup) row.surface.beginGroupRename(row.rowData)
+    }
+
+    // Under the name, not beside it: a group's name needs the whole width, and
+    // these are not something to hide behind a hover nobody knows about. Last
+    // in the box so a press on a button is a press on the button.
+    Row {
+      id: buttons
+      anchors.left: swatch.right
+      anchors.leftMargin: Style.spacing.sm
+      anchors.bottom: parent.bottom
+      anchors.bottomMargin: Style.spacing.xs
+      spacing: Style.spacing.xxs
+
+      IconButton {
+        visible: row.isGroup
+        glyph: "\u{f044}"
+        tip: "Rename this group"
+        active: row.renaming
+        onClicked: row.surface.beginGroupRename(row.rowData)
+      }
+
+      IconButton {
+        visible: row.isGroup
+        glyph: "\u{f067}"
+        tip: "Add a space to this group"
+        onClicked: row.overview.addSpace(row.rowData.name)
+      }
+
+      IconButton {
+        visible: row.isGroup
+        glyph: "\u{f068}"
+        tip: "Take this group's last space back"
+        enabled: row.rowData.cards.length > 1
+        onClicked: row.overview.removeSpace(row.rowData.name, row.rowData.cards[row.rowData.cards.length - 1].slot)
+      }
+
+      IconButton {
+        visible: row.isGroup
+        glyph: "\u{f1f8}"
+        danger: true
+        tip: "Delete this group and every space in it"
+        onClicked: row.overview.requestRemoveGroup(row.rowData.name, row.surface.monitorName)
+      }
+
+      // Deleting a space hides it; this is how it comes back.
+      IconButton {
+        visible: row.rowData.kind === "unassigned" && row.surface.hiddenSlots.length > 0
+        glyph: "\u{f0e2}"
+        tip: "Bring back the spaces deleted on this monitor"
+        onClicked: row.overview.showAllHidden(row.surface.monitorName)
+      }
     }
   }
 

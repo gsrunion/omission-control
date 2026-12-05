@@ -1,4 +1,4 @@
-// Groups.js — the workspace-group model for Mission Control.
+// Groups.js — the workspace-group model for Omission Control.
 //
 // Pure JavaScript: no QML, no Quickshell, no I/O. Everything here takes plain
 // data and returns plain data, which is what lets the whole model be unit
@@ -51,6 +51,14 @@ var SETTINGS_DEFAULTS = {
 
 function text(value) {
   return value === undefined || value === null ? "" : String(value)
+}
+
+/// A name handed in on the command line arrives either bare (group2) or still
+/// wearing the quotes it was written with ("group2"). Both mean the same thing,
+/// and only the shell knows which one it sent, so names used as lookups get
+/// undressed here rather than at every call site.
+function bare(value) {
+  return text(value).trim().replace(/^["']+/, "").replace(/["']+$/, "").trim()
 }
 
 function codepoints(value) {
@@ -134,10 +142,25 @@ function sanitizeNames(map) {
 }
 
 function sanitizeMonitor(value) {
-  var s = stripControl(value)
+  var s = stripControl(bare(value))
   // A connector name, nothing else: no spaces, no shell metacharacters.
   if (!/^[A-Za-z0-9._-]{1,32}$/.test(s)) return ""
   return s
+}
+
+// Spaces the user closed on one monitor. Keys are connector names, values are
+// slot numbers. See hideSlot for what "closed" means.
+function sanitizeHidden(raw) {
+  var out = {}
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out
+  var keys = Object.keys(raw)
+  for (var i = 0; i < keys.length; i++) {
+    var monitor = sanitizeMonitor(keys[i])
+    if (!monitor) continue
+    var slots = sanitizeSlots(raw[keys[i]])
+    if (slots.length > 0) out[monitor] = slots
+  }
+  return out
 }
 
 function clone(value) {
@@ -151,7 +174,7 @@ function defaultSettings() {
 }
 
 function defaultConfig() {
-  return { version: VERSION, settings: defaultSettings(), groups: [] }
+  return { version: VERSION, settings: defaultSettings(), groups: [], spaces: {}, hidden: {} }
 }
 
 function sanitizeSettings(raw) {
@@ -208,7 +231,13 @@ function normalize(raw) {
     return { config: defaultConfig(), problems: ["config is not an object; using defaults"] }
   }
 
-  var config = { version: VERSION, settings: sanitizeSettings(raw.settings), groups: [] }
+  var config = {
+    version: VERSION,
+    settings: sanitizeSettings(raw.settings),
+    groups: [],
+    spaces: sanitizeNames(raw.spaces),
+    hidden: sanitizeHidden(raw.hidden)
+  }
 
   var claimed = {}
   var used = {}
@@ -266,7 +295,13 @@ function parseConfig(textValue) {
 }
 
 function serializeConfig(config) {
-  var out = { version: VERSION, settings: sanitizeSettings(config.settings), groups: [] }
+  var out = {
+    version: VERSION,
+    settings: sanitizeSettings(config.settings),
+    groups: [],
+    spaces: sanitizeNames(config.spaces),
+    hidden: sanitizeHidden(config.hidden)
+  }
   var groups = Array.isArray(config.groups) ? config.groups : []
   for (var i = 0; i < groups.length; i++) {
     var group = groups[i]
@@ -286,8 +321,9 @@ function serializeConfig(config) {
 
 function findGroup(config, name) {
   var groups = Array.isArray(config.groups) ? config.groups : []
+  var want = text(bare(name)).toLowerCase()
   for (var i = 0; i < groups.length; i++) {
-    if (groups[i].name === text(name)) return groups[i]
+    if (groups[i].name === want) return groups[i]
   }
   return null
 }
@@ -367,7 +403,7 @@ function named(key, value) {
 // Add a group. slots optional: without it the lowest free slot is taken.
 function addGroup(config, spec) {
   if (Array.isArray(config.groups) && config.groups.length >= MAX_GROUPS) {
-    return { config: config, problem: "Mission Control groups top out at " + MAX_GROUPS }
+    return { config: config, problem: "Omission Control groups top out at " + MAX_GROUPS }
   }
 
   var request = spec || {}
@@ -522,4 +558,87 @@ function setSpaceName(config, groupName, slot, label) {
 function unassignedLabel(config, slot) {
   if (config.spaces && config.spaces[String(slot)]) return config.spaces[String(slot)]
   return ""
+}
+
+// ------------------------------------------------------------ closing spaces
+//
+// Hyprland has no "delete workspace": Omarchy pins a block of ten to every
+// monitor, so the workspace is always there whether it is used or not. What a
+// user means by deleting one is: close what is in it and stop showing it. That
+// is what `hidden` records, per monitor, and it is only ever a suppression —
+// the view drops a hidden slot while it is empty and shows it again the moment
+// something is open on it, so nothing can be hidden away with windows in it.
+
+function hiddenSlots(config, monitorName) {
+  var hidden = config && config.hidden ? config.hidden[monitorName] : null
+  return Array.isArray(hidden) ? hidden.slice() : []
+}
+
+function isHidden(config, monitorName, slot) {
+  return hiddenSlots(config, monitorName).indexOf(Number(slot)) !== -1
+}
+
+function addHidden(next, monitorName, slot) {
+  if (!next.hidden || typeof next.hidden !== "object") next.hidden = {}
+  var list = Array.isArray(next.hidden[monitorName]) ? next.hidden[monitorName] : []
+  if (list.indexOf(slot) === -1) list.push(slot)
+  next.hidden[monitorName] = sanitizeSlots(list)
+}
+
+/// Take a slot out of its group (deleting the group if that was its last space)
+/// and hide it on one monitor.
+function hideSlot(config, monitorName, slot) {
+  var monitor = sanitizeMonitor(monitorName)
+  if (!monitor) return { config: config, problem: "not a monitor name" }
+  slot = sanitizeSlot(slot)
+  if (!slot) return { config: config, problem: "not a space number" }
+
+  var next = clone(config)
+  var keep = []
+  var groups = Array.isArray(next.groups) ? next.groups : []
+  for (var i = 0; i < groups.length; i++) {
+    var group = groups[i]
+    if (group.slots.indexOf(slot) === -1) {
+      keep.push(group)
+      continue
+    }
+    group.slots = group.slots.filter(function (value) { return value !== slot })
+    if (group.names) delete group.names[String(slot)]
+    // A group with no spaces left is not a mode of operation any more.
+    if (group.slots.length > 0) keep.push(group)
+  }
+  next.groups = keep
+  if (next.spaces) delete next.spaces[String(slot)]
+  addHidden(next, monitor, slot)
+  return { config: next, problem: "" }
+}
+
+/// Bring a closed space back: it shows again as an empty space, unassigned.
+function showSlot(config, monitorName, slot) {
+  var monitor = sanitizeMonitor(monitorName)
+  if (!monitor) return { config: config, problem: "not a monitor name" }
+  slot = sanitizeSlot(slot)
+  if (!slot) return { config: config, problem: "not a space number" }
+  if (!isHidden(config, monitor, slot)) return { config: config, problem: "" }
+
+  var next = clone(config)
+  next.hidden[monitor] = next.hidden[monitor].filter(function (value) { return value !== slot })
+  if (next.hidden[monitor].length === 0) delete next.hidden[monitor]
+  return { config: next, problem: "" }
+}
+
+/// Delete a whole group by deleting every space in it. The caller closes the
+/// windows first; this only moves the model.
+function removeGroupAndSpaces(config, name, monitorName) {
+  var group = findGroup(config, name)
+  if (!group) return { config: config, problem: "no such group" }
+  var monitor = sanitizeMonitor(monitorName)
+
+  var next = clone(config)
+  var slots = findGroup(next, group.name).slots.slice()
+  next.groups = (next.groups || []).filter(function (value) { return value.name !== group.name })
+  if (monitor) {
+    for (var i = 0; i < slots.length; i++) addHidden(next, monitor, slots[i])
+  }
+  return { config: next, problem: "" }
 }

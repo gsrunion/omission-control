@@ -7,7 +7,7 @@ import Quickshell.Hyprland
 import qs.Commons
 import "Model.js" as Model
 
-/// One monitor's Mission Control: a full-screen overlay layer whose rows are
+// One monitor's Omission Control: a full-screen overlay layer whose rows are
 /// groups and whose cards are the spaces inside them.
 ///
 /// There is one of these per screen (the shell makes them from
@@ -38,6 +38,29 @@ PanelWindow {
     ? surface.frame.width / surface.frame.height
     : 16 / 10
   readonly property var insets: Model.reservedInsets(surface.hyprMonitor)
+
+  /// Spaces the user closed on this monitor — but only while they are empty. A
+  /// space with a window in it is never hidden, so nothing can vanish with work
+  /// still inside it.
+  readonly property var hiddenSlots: {
+    var map = surface.overview.config.hidden
+    var closed = map && Array.isArray(map[surface.monitorName]) ? map[surface.monitorName] : []
+    if (closed.length === 0) return []
+
+    // A workspace that has windows on it is not closed, whatever the config says.
+    var busy = ({})
+    var workspaces = Hyprland.workspaces.values
+    for (var i = 0; i < workspaces.length; i++) {
+      var workspace = workspaces[i]
+      if (!workspace) continue
+      var toplevels = workspace.toplevels && workspace.toplevels.values
+        ? workspace.toplevels.values : []
+      if (toplevels.length > 0) busy[Number(workspace.id)] = true
+    }
+    var block = Model.monitorBlock(surface.overview.boundIds, surface.monitorName)
+    return closed.filter(function (slot) { return !busy[block + Number(slot) - 1] })
+  }
+
   readonly property real chromeMargin: Style.spacing.lg
   readonly property real gap: Style.spacing.md
   readonly property real labelWidth: Style.space(176)
@@ -48,7 +71,8 @@ PanelWindow {
       boundIds: surface.overview.boundIds,
       minSpaces: surface.settings.minSpaces,
       showEmpty: surface.settings.empty,
-      showSpecial: surface.settings.special
+      showSpecial: surface.settings.special,
+      hidden: surface.hiddenSlots
     })
 
   // The room the rows get, worked out from the monitor rather than from the
@@ -91,6 +115,11 @@ PanelWindow {
   /// since slot numbers start at 1.
   property string editingGroup: ""
   property int editingSpace: 0
+
+  /// Which space has its "move to another group" menu open (0 means none).
+  property int movingSlot: 0
+  property string movingGroup: ""
+  property int moveChoice: 0
 
   property var cards: []
 
@@ -241,6 +270,74 @@ PanelWindow {
     Qt.callLater(function () { keys.forceActiveFocus() })
   }
 
+  /// Clicking anything that is not the field being edited abandons the edit,
+  /// the way a rename behaves on a Mac. Returns true when there was one.
+  function cancelEditIfAny() {
+    if (surface.editingGroup === "" && surface.editingSpace === 0) return false
+    surface.cancelEdit()
+    return true
+  }
+
+  /// Same, but a click on the card whose own field is open is left alone so the
+  /// field can still be double-clicked or dragged. Returns true when the click
+  /// was spent abandoning somebody else's edit.
+  function abandonEditUnless(slot, group) {
+    var own = (surface.editingSpace !== 0 && surface.editingSpace === Number(slot))
+      || (surface.editingGroup !== "" && surface.editingGroup === group)
+    if (own) return false
+    return surface.cancelEditIfAny()
+  }
+
+  function beginMoveMenu(cardData) {
+    if (!cardData || cardData.special) return
+    surface.movingSlot = cardData.slot
+    surface.movingGroup = cardData.groupName
+
+    // Start on the group the space is already in: the arrow keys then walk to
+    // the one beside it, which is the common case.
+    var choices = surface.moveChoices()
+    surface.moveChoice = 0
+    for (var i = 0; i < choices.length; i++)
+      if (choices[i].name === cardData.groupName) surface.moveChoice = i
+  }
+
+  function closeMoveMenu() {
+    surface.movingSlot = 0
+    surface.movingGroup = ""
+    surface.moveChoice = 0
+  }
+
+  /// Where a space can go: every group, plus Default for a space that is not in
+  /// one. The list is the same on every monitor, so the menu offers the same
+  /// names whichever screen you opened it from.
+  function moveChoices() {
+    return surface.overview.groupChoices()
+  }
+
+  function moveStep(delta) {
+    var count = surface.moveChoices().length
+    if (count === 0) return
+    surface.moveChoice = (surface.moveChoice + delta + count) % count
+  }
+
+  function moveAccept() {
+    var choices = surface.moveChoices()
+    var choice = choices[surface.moveChoice]
+    if (choice) surface.overview.moveSpace(surface.movingSlot, choice.name)
+    surface.closeMoveMenu()
+  }
+
+  function isMoving(cardData) {
+    return surface.movingSlot !== 0 && cardData !== undefined
+      && surface.movingSlot === cardData.slot && surface.movingGroup === cardData.groupName
+  }
+
+  /// Delete the selected space, warning first if it is not empty.
+  function requestDeleteSpace(cardData) {
+    if (!cardData || cardData.special) return
+    surface.overview.requestDeleteSpace(cardData.slot, surface.monitorName)
+  }
+
   function commitGroupName(label) {
     var name = surface.editingGroup
     surface.cancelEdit()
@@ -259,7 +356,7 @@ PanelWindow {
   visible: surface.overview.opened
   color: "transparent"
   exclusionMode: ExclusionMode.Ignore
-  WlrLayershell.namespace: "omarchy-mission-control"
+  WlrLayershell.namespace: "omarchy-omission-control"
   WlrLayershell.layer: WlrLayer.Overlay
   WlrLayershell.keyboardFocus: surface.primary ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
@@ -277,11 +374,13 @@ PanelWindow {
     if (!surface.visible) {
       surface.overview.cancelDrag()
       surface.cancelEdit()
+      surface.closeMoveMenu()
       return
     }
 
     surface.editingGroup = ""
     surface.editingSpace = 0
+    surface.closeMoveMenu()
     surface.cards = []
     surface.placeOnCurrentWorkspace()
     Qt.callLater(function () { keys.forceActiveFocus() })
@@ -308,7 +407,7 @@ PanelWindow {
 
   // --------------------------------------------------------------- the layers
 
-  /// The desktop behind, then the dim on top of it. Mission Control is a look
+  /// The desktop behind, then the dim on top of it. Omission Control is a look
   /// at the whole desktop, so the wallpaper stays visible rather than a flat
   /// black wall — but it sits under the dim, not over it.
   Image {
@@ -331,7 +430,11 @@ PanelWindow {
 
     MouseArea {
       anchors.fill: parent
-      onClicked: surface.overview.dismiss()
+      onClicked: {
+        surface.closeMoveMenu()
+        if (surface.cancelEditIfAny()) return
+        surface.overview.dismiss()
+      }
     }
   }
 
@@ -429,6 +532,30 @@ PanelWindow {
     }
   }
 
+  // -------------------------------------------------------------- the dialog
+
+  /// "This will close windows, are you sure?" — only on the monitor that asked,
+  /// and it covers everything, because there is nothing else to do meanwhile.
+  Item {
+    id: confirmLayer
+
+    anchors.fill: parent
+    visible: surface.overview.confirm !== null && surface.primary
+    z: 30
+
+    MouseArea {
+      anchors.fill: parent
+      onClicked: surface.overview.answerConfirm(false)
+    }
+
+    Confirm {
+      anchors.centerIn: parent
+      request: surface.overview.confirm
+      onAccepted: surface.overview.answerConfirm(true)
+      onRejected: surface.overview.answerConfirm(false)
+    }
+  }
+
   // --------------------------------------------------------------- keyboard
 
   Item {
@@ -439,6 +566,35 @@ PanelWindow {
 
     Keys.onPressed: function (event) {
       var overview = surface.overview
+
+      // A question asked first: yes or no, nothing else is read.
+      if (overview.confirm !== null) {
+        if (event.key === Qt.Key_Escape) {
+          overview.answerConfirm(false)
+          event.accepted = true
+        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+          overview.answerConfirm(true)
+          event.accepted = true
+        }
+        return
+      }
+
+      if (surface.movingSlot !== 0) {
+        if (event.key === Qt.Key_Escape) {
+          surface.closeMoveMenu()
+          event.accepted = true
+        } else if (event.key === Qt.Key_Down) {
+          surface.moveStep(1)
+          event.accepted = true
+        } else if (event.key === Qt.Key_Up) {
+          surface.moveStep(-1)
+          event.accepted = true
+        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+          surface.moveAccept()
+          event.accepted = true
+        }
+        return
+      }
 
       if (event.key === Qt.Key_Escape) {
         if (overview.filtering) {
@@ -496,9 +652,19 @@ PanelWindow {
         surface.beginGroupRename(surface.layout.rows[surface.rowIndex])
         event.accepted = true
         break
+      case Qt.Key_M:
+        if (surface.isMoving(surface.currentCard())) surface.closeMoveMenu()
+        else surface.beginMoveMenu(surface.currentCard())
+        event.accepted = true
+        break
       case Qt.Key_X:
         if (surface.layout.rows[surface.rowIndex].kind === "group")
-          overview.removeGroup(surface.layout.rows[surface.rowIndex].name)
+          overview.requestRemoveGroup(surface.layout.rows[surface.rowIndex].name, surface.monitorName)
+        event.accepted = true
+        break
+      case Qt.Key_Delete:
+      case Qt.Key_Backspace:
+        surface.requestDeleteSpace(surface.currentCard())
         event.accepted = true
         break
       case Qt.Key_Slash:

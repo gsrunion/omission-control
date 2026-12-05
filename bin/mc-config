@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mission Control config writer.
+"""Omission Control config writer.
 
 The shell is a long-lived, unsandboxed process, so the plugin does not hand
 QML a file handle: writes come through here instead. That keeps the rules in

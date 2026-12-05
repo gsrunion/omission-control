@@ -25,7 +25,7 @@ Item {
 
     Text {
       anchors.verticalCenter: parent.verticalCenter
-      text: "Mission Control"
+      text: "Omission Control"
       color: Color.menu.text
       font.family: Style.font.menuFamily
       font.pixelSize: Style.font.title

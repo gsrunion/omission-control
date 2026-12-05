@@ -209,3 +209,98 @@ describe('operations', () => {
     assert.equal(JSON.stringify(config), before);
   });
 });
+
+describe('closing spaces', () => {
+  const base = () => G.normalize({
+    groups: [
+      { name: 'work', label: 'Day job', slots: [1, 2, 3] },
+      { name: 'comms', label: 'Comms', slots: [4] }
+    ],
+    spaces: { '7': 'the CAD one' }
+  }).config;
+
+  it('takes the space out of its group and records it per monitor', () => {
+    const result = G.hideSlot(base(), 'eDP-1', 2);
+    assert.equal(result.problem, '');
+    deep(G.findGroup(result.config, 'work').slots, [1, 3]);
+    deep(G.hiddenSlots(result.config, 'eDP-1'), [2]);
+    deep(G.hiddenSlots(result.config, 'HDMI-A-1'), []);
+  });
+
+  it('deletes the group when its last space goes', () => {
+    const result = G.hideSlot(base(), 'eDP-1', 4);
+    assert.equal(G.findGroup(result.config, 'comms'), null);
+    deep(G.hiddenSlots(result.config, 'eDP-1'), [4]);
+  });
+
+  it('forgets the name it was given', () => {
+    const named = G.setSpaceName(base(), '', 7, 'the CAD one').config;
+    const result = G.hideSlot(named, 'eDP-1', 7);
+    assert.equal(G.unassignedLabel(result.config, 7), '');
+  });
+
+  it('refuses a monitor it cannot name and a slot that is not one', () => {
+    assert.match(G.hideSlot(base(), '', 1).problem, /monitor/);
+    assert.match(G.hideSlot(base(), 'eDP-1; rm -rf /', 1).problem, /monitor/);
+    assert.match(G.hideSlot(base(), 'eDP-1', 0).problem, /space number/);
+    assert.match(G.hideSlot(base(), 'eDP-1', 11).problem, /space number/);
+  });
+
+  it('brings a space back and stops recording it', () => {
+    const closed = G.hideSlot(base(), 'eDP-1', 2).config;
+    const open = G.showSlot(closed, 'eDP-1', 2).config;
+    deep(G.hiddenSlots(open, 'eDP-1'), []);
+    assert.equal(open.hidden['eDP-1'], undefined);
+    assert.equal(G.showSlot(base(), 'eDP-1', 2).problem, '');
+  });
+
+  it('deletes a group and every space in it at once', () => {
+    const result = G.removeGroupAndSpaces(base(), 'work', 'eDP-1');
+    assert.equal(result.problem, '');
+    assert.equal(G.findGroup(result.config, 'work'), null);
+    assert.equal(G.findGroup(result.config, 'comms') !== null, true);
+    deep(G.hiddenSlots(result.config, 'eDP-1'), [1, 2, 3]);
+    assert.match(G.removeGroupAndSpaces(base(), 'nope', 'eDP-1').problem, /no such group/);
+  });
+
+  it('survives a round trip through the file', () => {
+    const closed = G.hideSlot(base(), 'HDMI-A-1', 3).config;
+    const again = G.parseConfig(G.serializeConfig(closed));
+    deep(again.config.hidden, { 'HDMI-A-1': [3] });
+    assert.equal(again.problems.length, 0);
+    deep(again.config.groups.map(g => g.name), ['work', 'comms']);
+  });
+
+  it('drops junk out of the hidden map', () => {
+    const messy = G.normalize({
+      groups: [{ name: 'work', slots: [1] }],
+      hidden: { 'eDP-1': [3, 3, 0, 99, '2'], 'bad name!': [1], 'HDMI-A-1': 'nope' }
+    }).config;
+    deep(messy.hidden, { 'eDP-1': [2, 3] });
+  });
+
+  it('keeps unassigned space names across a reload', () => {
+    const named = G.setSpaceName(base(), '', 7, 'the CAD one').config;
+    const again = G.parseConfig(G.serializeConfig(named));
+    assert.equal(G.unassignedLabel(again.config, 7), 'the CAD one');
+  });
+});
+
+describe('names from the command line', () => {
+  const base = () => G.normalize({ groups: [{ name: 'work', label: 'Day job', slots: [1] }] }).config;
+
+  // omarchy-shell passes each argument as it was typed, so a group named with
+  // quotes reaches the plugin still wearing them.
+  it('finds a group whatever the shell spelled its name with', () => {
+    assert.equal(G.findGroup(base(), '"work"').label, 'Day job');
+    assert.equal(G.findGroup(base(), ' WORK ').name, 'work');
+    assert.equal(G.findGroup(base(), 'nope'), null);
+    assert.equal(G.addSpace(base(), '"work"').problem, '');
+  });
+
+  it('reads a quoted connector name as the connector it names', () => {
+    assert.equal(G.sanitizeMonitor('"eDP-1"'), 'eDP-1');
+    assert.equal(G.sanitizeMonitor('eDP-1'), 'eDP-1');
+    assert.equal(G.sanitizeMonitor('"eDP-1; rm -rf /"'), '');
+  });
+});

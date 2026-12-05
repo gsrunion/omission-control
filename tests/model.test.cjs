@@ -71,7 +71,7 @@ describe('buildRows', () => {
       ],
     }), workspaces, 'eDP-1', true, { minSpaces: 4 });
 
-    deep(rows.map(r => r.label), ['Comms', 'Day job', 'Unassigned']);
+    deep(rows.map(r => r.label), ['Comms', 'Day job', 'Default']);
     // Slot 2 has no name of its own; the number lives in the card's badge.
     deep(rows[1].cards.map(c => c.label), ['pi', '']);
     assert.equal(rows[1].color, '#7aa2f7');
@@ -146,5 +146,29 @@ describe('geometry', () => {
     const grid = M.bestGrid(6, 16 / 10, 1600, 900, 20, 560);
     assert.ok(grid.columns >= 3);
     assert.ok(grid.cardWidth > 0);
+  });
+});
+
+describe('closed spaces', () => {
+  const workspaces = { values: [workspace(2, 'eDP-1'), workspace(5, 'eDP-1')] };
+
+  it('drops a slot the monitor closed', () => {
+    const open = M.monitorSlots(workspaces, 'eDP-1', true, { minSpaces: 4 });
+    deep(open.slots.map(s => s.slot), [1, 2, 3, 4, 5, 6]);
+
+    const closed = M.monitorSlots(workspaces, 'eDP-1', true, { minSpaces: 4, hidden: [2, 6] });
+    deep(closed.slots.map(s => s.slot), [1, 3, 4, 5]);
+  });
+
+  it('never hides a space that is in a group on the row it belongs to', () => {
+    const config = G.normalize({ groups: [{ name: 'work', label: 'Day job', slots: [1, 2, 3] }] }).config;
+    const rows = M.buildRows(config, workspaces, 'eDP-1', true, { minSpaces: 3, hidden: [2] });
+    deep(rows.map(r => r.label), ['Day job', 'Default']);
+    deep(rows[0].cards.map(c => c.slot), [1, 3]);
+  });
+
+  it('hides nothing when nothing was closed', () => {
+    const rows = M.buildRows(G.defaultConfig(), workspaces, 'eDP-1', true, { minSpaces: 2 });
+    deep(rows.map(r => r.label), ['Default']);
   });
 });

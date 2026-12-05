@@ -8,10 +8,10 @@ import qs.Commons
 import "Groups.js" as Groups
 import "Model.js" as Model
 
-/// Mission Control — overlay entry point and single source of truth.
+/// Omission Control — overlay entry point and single source of truth.
 ///
 /// Everything the view can change lives here: the group table (mirrored to
-/// mission-control.json), the drag state (which has to survive a drag crossing
+/// omission-control.json), the drag state (which has to survive a drag crossing
 /// monitors), and the actions that dispatch to Hyprland. Surfaces are dumb
 /// projections of this object, one per monitor.
 Item {
@@ -25,14 +25,14 @@ Item {
     property var shell
     property var manifest
 
-    readonly property string pluginId: "gsrunion.mission-control"
+    readonly property string pluginId: "gsrunion.omission-control"
     /// Helper scripts live next to this file. __sourceDir is the plugin's own
     /// folder as resolved by the shell's PluginRegistry; the fallback covers a
     /// manifest handed over without it.
     readonly property string helper: (root.manifest && root.manifest.__sourceDir
         ? String(root.manifest.__sourceDir).replace(/\/$/, "")
         : Quickshell.env("HOME") + "/.config/omarchy/plugins/" + root.pluginId) + "/bin/mc-config"
-    readonly property string configPath: Quickshell.env("HOME") + "/.config/omarchy/mission-control.json"
+    readonly property string configPath: Quickshell.env("HOME") + "/.config/omarchy/omission-control.json"
 
     // ---------------------------------------------------------------- config
 
@@ -75,20 +75,20 @@ Item {
             onStreamFinished: {
                 var line = text.trim()
                 if (line !== "" && line.indexOf('\"status\": \"ok\"') === -1)
-                    console.warn("[mission-control] config write: " + line)
+                    console.warn("[omission-control] config write: " + line)
             }
         }
 
         stderr: StdioCollector {
             onStreamFinished: {
-                if (text.trim() !== "") console.warn("[mission-control] mc-config: " + text.trim())
+                if (text.trim() !== "") console.warn("[omission-control] mc-config: " + text.trim())
             }
         }
     }
 
     Process {
         id: notifier
-        property string title: "Mission Control"
+        property string title: "Omission Control"
     }
 
     function readConfig(text) {
@@ -122,7 +122,7 @@ Item {
 
     function notify(message) {
         if (String(message || "") === "") return
-        notifier.command = ["notify-send", "-a", "Mission Control", "Mission Control", String(message)]
+        notifier.command = ["notify-send", "-a", "Omission Control", "Omission Control", String(message)]
         notifier.running = true
     }
 
@@ -165,6 +165,7 @@ Item {
         root.settingsOpen = false
         root.filtering = false
         root.filterText = ""
+        root.confirm = null
         root.cancelDrag()
     }
 
@@ -338,6 +339,197 @@ Item {
         if (command !== "") Hyprland.dispatch(command)
     }
 
+    // --------------------------------------------------- closing and deleting
+    //
+    // Hyprland workspaces are persistent, so deleting a space means closing
+    // what is in it and hiding the slot (Groups.hideSlot). Anything that closes
+    // windows asks first — see askConfirm.
+
+    /// Every window sitting on a workspace id, wherever it is stacked.
+    function clientsOn(workspaceId) {
+        var out = []
+        var workspaces = Hyprland.workspaces && Hyprland.workspaces.values
+          ? Hyprland.workspaces.values : []
+        for (var i = 0; i < workspaces.length; i++) {
+            var workspace = workspaces[i]
+            if (!workspace || Number(workspace.id) !== Number(workspaceId)) continue
+            var toplevels = workspace.toplevels && workspace.toplevels.values
+              ? workspace.toplevels.values : []
+            for (var j = 0; j < toplevels.length; j++) {
+                var toplevel = toplevels[j]
+                var ipc = toplevel && toplevel.lastIpcObject ? toplevel.lastIpcObject : null
+                if (!ipc || ipc.mapped === false || ipc.hidden === true) continue
+                var address = Model.normalizeAddress(ipc.address)
+                if (address !== "") out.push({ address: address })
+            }
+        }
+        return out
+    }
+
+    /// Close every window on a workspace and say how many there were.
+    function closeWorkspace(workspaceId) {
+        var clients = root.clientsOn(workspaceId)
+        for (var i = 0; i < clients.length; i++) {
+            var command = Model.closeWindowCommand(clients[i].address)
+            if (command !== "") Hyprland.dispatch(command)
+        }
+        return clients.length
+    }
+
+    function monitorNameOr(monitorName) {
+        var clean = Groups.sanitizeMonitor(monitorName)
+        if (clean !== "") return clean
+        return Hyprland.focusedMonitor ? String(Hyprland.focusedMonitor.name) : ""
+    }
+
+    function spaceWindowCount(slot, monitorName) {
+        var monitor = root.monitorNameOr(monitorName)
+        if (!monitor) return 0
+        var id = root.workspaceIdForSlot(Groups.sanitizeSlot(slot), monitor)
+        return id > 0 ? root.clientsOn(id).length : 0
+    }
+
+    /// The workspace being looked at on a monitor, or 0 when it is another one.
+    function focusedWorkspaceId(monitorName) {
+        var monitor = Hyprland.focusedMonitor
+        if (!monitor || String(monitor.name) !== String(monitorName)) return 0
+        return monitor.activeWorkspace ? Number(monitor.activeWorkspace.id) : 0
+    }
+
+    /// Somewhere to stand while the space under you is deleted.
+    function fallbackWorkspaceId(monitorName, avoidSlot) {
+        var block = Model.monitorBlock(root.boundIds, monitorName)
+        var hidden = Groups.hiddenSlots(root.config, monitorName)
+        for (var slot = 1; slot <= Groups.MAX_SLOTS; slot++) {
+            if (slot === avoidSlot || hidden.indexOf(slot) !== -1) continue
+            var id = Model.workspaceIdForSlot(slot, block)
+            if (id > 0 && root.clientsOn(id).length > 0) return id
+        }
+        return Model.workspaceIdForSlot(avoidSlot === 1 ? 2 : 1, block)
+    }
+
+    function deleteSpace(slot, monitorName) {
+        slot = Groups.sanitizeSlot(slot)
+        if (!slot) return false
+        var monitor = root.monitorNameOr(monitorName)
+        if (!monitor) return false
+
+        var id = root.workspaceIdForSlot(slot, monitor)
+        if (id > 0 && root.focusedWorkspaceId(monitor) === id) {
+            var away = root.fallbackWorkspaceId(monitor, slot)
+            if (away > 0) Hyprland.dispatch('hl.dsp.focus({ workspace = "' + away + '" })')
+        }
+        if (id > 0) root.closeWorkspace(id)
+        return root.apply(Groups.hideSlot(root.config, monitor, slot))
+    }
+
+    /// The one the UI calls: warns first when the space is not empty.
+    function requestDeleteSpace(slot, monitorName) {
+        slot = Groups.sanitizeSlot(slot)
+        if (!slot) return false
+        var count = root.spaceWindowCount(slot, monitorName)
+        if (count === 0) return root.deleteSpace(slot, monitorName)
+
+        root.askConfirm("Delete space " + slot + "?",
+          count + (count === 1 ? " window is" : " windows are") + " open on it. "
+            + "Closing them cannot be undone.",
+          "Delete space",
+          function () { root.deleteSpace(slot, monitorName) })
+        return true
+    }
+
+    function removeGroupWithSpaces(name, monitorName) {
+        var group = Groups.findGroup(root.config, name)
+        if (!group) return false
+        var monitor = root.monitorNameOr(monitorName !== undefined ? monitorName : group.monitor)
+        var block = Model.monitorBlock(root.boundIds, monitor)
+        var standing = root.focusedWorkspaceId(monitor)
+
+        for (var i = 0; i < group.slots.length; i++) {
+            var id = Model.workspaceIdForSlot(group.slots[i], block)
+            if (id > 0) root.closeWorkspace(id)
+        }
+        for (var j = 0; j < group.slots.length; j++) {
+            if (Model.workspaceIdForSlot(group.slots[j], block) === standing && standing > 0) {
+                var away = root.fallbackWorkspaceId(monitor, group.slots[j])
+                if (away > 0) Hyprland.dispatch('hl.dsp.focus({ workspace = "' + away + '" })')
+                break
+            }
+        }
+        return root.apply(Groups.removeGroupAndSpaces(root.config, name, monitor))
+    }
+
+    function requestRemoveGroup(name, monitorName) {
+        var group = Groups.findGroup(root.config, name)
+        if (!group) return false
+        var monitor = root.monitorNameOr(monitorName !== undefined ? monitorName : group.monitor)
+        var block = Model.monitorBlock(root.boundIds, monitor)
+
+        var windows = 0
+        for (var i = 0; i < group.slots.length; i++)
+            windows += root.clientsOn(Model.workspaceIdForSlot(group.slots[i], block)).length
+
+        if (windows === 0) return root.removeGroupWithSpaces(name, monitor)
+
+        root.askConfirm("Delete " + group.label + "?",
+          group.slots.length + (group.slots.length === 1 ? " space" : " spaces") + " and " + windows
+            + (windows === 1 ? " window" : " windows") + " will go. Closing them cannot be undone.",
+          "Delete " + group.label,
+          function () { root.removeGroupWithSpaces(name, monitor) })
+        return true
+    }
+
+    /// Move a space to another group ("" sends it back to Default).
+    function moveSpace(slot, groupName) {
+        return root.apply(Groups.assignSlot(root.config, slot, groupName))
+    }
+
+    /// Bring a closed space back as an empty one.
+    function showSpace(slot, monitorName) {
+        return root.apply(Groups.showSlot(root.config, monitorName, slot))
+    }
+
+    /// ... or all of them at once, which is what the Default row's button does.
+    function showAllHidden(monitorName) {
+        var monitor = root.monitorNameOr(monitorName)
+        var hidden = Groups.hiddenSlots(root.config, monitor)
+        if (!monitor || hidden.length === 0) return false
+
+        var result = { config: root.config, problem: "" }
+        for (var i = 0; i < hidden.length; i++)
+            result = Groups.showSlot(result.config, monitor, hidden[i])
+        return root.apply(result)
+    }
+
+    /// What the move menu offers: every group plus the Default row.
+    function groupChoices() {
+        var out = [{ name: "", label: "Default", color: "" }]
+        var groups = Array.isArray(root.config.groups) ? root.config.groups : []
+        for (var i = 0; i < groups.length; i++)
+            out.push({ name: groups[i].name, label: groups[i].label, color: groups[i].color })
+        return out
+    }
+
+    // -------------------------------------------------------------- confirming
+    //
+    // A request to destroy something lives here rather than on a surface, so
+    // there is one dialog, on the monitor that asked for it.
+
+    property var confirm: null
+
+    function askConfirm(title, body, label, callback) {
+        // Nobody can answer a question they cannot see, so a delete asked from a
+        // script or a key while the overlay is down brings the overlay up first.
+        if (!root.opened) root.open("{}")
+        root.confirm = { title: title, body: body, label: label, callback: callback }
+    }
+
+    function answerConfirm(accepted) {
+        var request = root.confirm
+        root.confirm = null
+        if (accepted && request && request.callback) request.callback()
+    }
+
     /// The workspace id a slot maps to on a given monitor, from the workspace
     /// rules Omarchy uses to pin a block of ten to each screen.
     function workspaceIdForSlot(slot, monitorName) {
@@ -437,7 +629,7 @@ Item {
     // ------------------------------------------------------------------ ipc
     //
     // Everything here is also reachable from the shell with
-    // `omarchy-shell gsrunion.mission-control <method> [args]`.
+    // `omarchy-shell gsrunion.omission-control <method> [args]`.
 
     IpcHandler {
         target: root.pluginId
@@ -478,6 +670,32 @@ Item {
 
         function removeGroup(group: string): boolean {
             return root.removeGroup(group)
+        }
+
+        /// Delete a group the way the trash button does: its spaces go too.
+        function deleteGroup(group: string): boolean {
+            return root.requestRemoveGroup(group, "")
+        }
+
+        function moveSpace(slot: int, group: string): boolean {
+            return root.moveSpace(slot, group)
+        }
+
+        function deleteSpace(slot: int, monitor: string): boolean {
+            return root.requestDeleteSpace(slot, monitor)
+        }
+
+        function showSpace(slot: int, monitor: string): boolean {
+            return root.showSpace(slot, monitor)
+        }
+
+        function showAllHidden(monitor: string): boolean {
+            return root.showAllHidden(monitor)
+        }
+
+        /// Answer the question the overlay is asking, if it is asking one.
+        function answerConfirm(accepted: bool): void {
+            root.answerConfirm(accepted)
         }
 
         function renameGroup(group: string, label: string): boolean {

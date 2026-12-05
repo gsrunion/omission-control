@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "id": "gsrunion.mission-control",
-  "name": "Mission Control",
+  "id": "gsrunion.omission-control",
+  "name": "Omission Control",
   "version": "0.1.0",
   "author": "Steve Runion",
   "description": "Mac-style Mission Control with workspace groups: every space on one screen, organised into named modes of operation",
@@ -15,7 +15,7 @@
     "barWidget": "BarWidget.qml"
   },
   "barWidget": {
-    "displayName": "Mission Control",
+    "displayName": "Omission Control",
     "description": "Opens the grouped workspace overview",
     "category": "Compositor",
     "allowMultiple": false,

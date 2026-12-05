@@ -4,14 +4,14 @@ import QtQuick
 import qs.Commons
 import qs.Ui
 
-/// Bar button that opens Mission Control.
+/// Bar button that opens Omission Control.
 ///
 /// Left click toggles the overlay. Right click is reserved for a settings
 /// surface in a later version and currently just opens the overview.
 BarWidget {
   id: widget
 
-  moduleName: "gsrunion.mission-control"
+  moduleName: "gsrunion.omission-control"
 
   readonly property var host: widget.bar ? widget.bar.shell : null
 
@@ -34,7 +34,7 @@ BarWidget {
     bar: widget.bar
     text: "\u{f1fd}"
     active: widget.opened
-    tooltipText: "Mission Control"
+    tooltipText: "Omission Control"
 
     onPressed: function (button) {
       widget.toggle()

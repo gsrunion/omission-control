@@ -6,7 +6,7 @@ import qs.Commons
 import qs.Ui
 import "Model.js" as Model
 
-/// One workspace slot: the card Mission Control is made of.
+/// One workspace slot: the card Omission Control is made of.
 ///
 /// The strip across the top names the space and is the handle for dragging the
 /// space itself from one group to another; the body below shows what is in it.
@@ -37,6 +37,8 @@ Rectangle {
     && card.surface.editingGroup === card.cardData.groupName
 
   readonly property real stripHeight: Math.max(Style.space(18), Style.font.body + Style.space(8))
+
+  z: card.surface.isMoving(card.cardData) ? 20 : 0
 
   radius: Style.cornerRadius
   color: Util.alpha(Color.background, card.overview.settings.wallpaper ? 0.55 : 0.85)
@@ -107,7 +109,7 @@ Rectangle {
       active: card.renaming
       anchors.left: slotBadge.right
       anchors.leftMargin: Style.spacing.sm
-      anchors.right: parent.right
+      anchors.right: actions.left
       anchors.rightMargin: Style.spacing.xs
       anchors.verticalCenter: parent.verticalCenter
 
@@ -118,8 +120,15 @@ Rectangle {
         font.family: Style.font.menuFamily
         font.pixelSize: Style.font.body
         selectByMouse: true
-        onAccepted: card.surface.commitSpaceName(text)
-        onEditingFinished: card.surface.commitSpaceName(text)
+        property bool committed: false
+        onAccepted: {
+          committed = true
+          card.surface.commitSpaceName(text)
+        }
+        // Losing focus is not the same as pressing Enter: it means the click
+        // went somewhere else, so the name is thrown away.
+        onEditingFinished: if (!committed) card.surface.cancelEdit()
+        onActiveFocusChanged: if (!activeFocus && !committed) card.surface.cancelEdit()
         Keys.onEscapePressed: card.surface.cancelEdit()
         Component.onCompleted: forceActiveFocus()
       }
@@ -142,8 +151,8 @@ Rectangle {
 
     Text {
       id: countText
-      anchors.right: parent.right
-      anchors.rightMargin: Style.spacing.sm
+      anchors.right: actions.left
+      anchors.rightMargin: Style.spacing.xs
       anchors.verticalCenter: parent.verticalCenter
       text: card.windows.length > 0 ? String(card.windows.length) : ""
       color: Util.alpha(Color.menu.text, 0.6)
@@ -161,6 +170,8 @@ Rectangle {
       property bool dragging: false
 
       onPressed: function (mouse) {
+        if (card.surface.abandonEditUnless(card.cardData.slot, card.cardData.groupName)) return
+        card.surface.closeMoveMenu()
         card.surface.selectSpace(card.cardData)
         origin = Qt.point(mouse.x, mouse.y)
         dragging = false
@@ -188,6 +199,172 @@ Rectangle {
       }
 
       onDoubleClicked: card.surface.beginSpaceRename(card.cardData)
+    }
+
+    // Declared after the drag area so the buttons sit on top of it: a press on
+    // one of these is a press on the button, not the start of a drag.
+    Row {
+      id: actions
+
+      anchors.right: parent.right
+      anchors.rightMargin: Style.spacing.xs
+      anchors.verticalCenter: parent.verticalCenter
+      spacing: Style.spacing.xxs
+      visible: !card.cardData.special
+
+      StripButton {
+        glyph: "\u{f044}"
+        active: card.renaming
+        onClicked: card.surface.beginSpaceRename(card.cardData)
+      }
+
+      StripButton {
+        glyph: "\u{f0b2}"
+        active: card.surface.isMoving(card.cardData)
+        onClicked: {
+          if (card.surface.isMoving(card.cardData)) card.surface.closeMoveMenu()
+          else card.surface.beginMoveMenu(card.cardData)
+        }
+      }
+
+      StripButton {
+        glyph: "\u{f00d}"
+        danger: true
+        onClicked: card.surface.requestDeleteSpace(card.cardData)
+      }
+    }
+  }
+
+  /// The little glyph buttons in a space's strip: move it, delete it.
+  component StripButton: Rectangle {
+    id: stripButton
+
+    required property string glyph
+    property bool danger: false
+    property bool active: false
+    signal clicked()
+
+    width: Style.space(16)
+    height: Style.space(16)
+    radius: Style.cornerRadius
+    color: stripButton.active
+      ? Style.selectedFill
+      : (stripArea.containsMouse
+        ? (stripButton.danger ? Util.alpha(Color.urgent, 0.30) : Style.hoverFill)
+        : "transparent")
+    border.width: 1
+    border.color: stripButton.active
+      ? Color.accent
+      : Util.alpha(Color.menu.text, stripArea.containsMouse ? 0.35 : 0.18)
+
+    Behavior on color {
+      ColorAnimation { duration: Style.duration(120) }
+    }
+
+    Text {
+      anchors.centerIn: parent
+      text: stripButton.glyph
+      color: stripButton.danger && stripArea.containsMouse ? Color.urgent : Color.menu.text
+      font.family: Style.font.menuFamily
+      font.pixelSize: Style.font.caption
+      renderType: Text.NativeRendering
+    }
+
+    MouseArea {
+      id: stripArea
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: stripButton.clicked()
+    }
+  }
+
+  // ------------------------------------------------------------- the move menu
+
+  /// "Which group should this space belong to?" Dragging the strip does the same
+  /// thing, but nothing about a strip says that, so the button says it.
+  Rectangle {
+    id: moveMenu
+
+    visible: card.surface.isMoving(card.cardData)
+    z: 40
+    anchors.top: strip.bottom
+    anchors.left: parent.left
+    anchors.leftMargin: Style.space(6)
+    width: Math.max(card.width * 0.8, Style.space(150))
+    height: moveColumn.implicitHeight + Style.space(12)
+    radius: Style.cornerRadius
+    color: Util.alpha(Color.background, 0.98)
+    border.width: 1
+    border.color: Color.accent
+
+    Column {
+      id: moveColumn
+
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.top: parent.top
+      anchors.leftMargin: Style.spacing.xs
+      anchors.rightMargin: Style.spacing.xs
+      anchors.topMargin: Style.spacing.xs
+      spacing: Style.spacing.xxs
+
+      Repeater {
+        model: card.overview.groupChoices()
+
+        delegate: Rectangle {
+          required property var modelData
+          required property int index
+
+          readonly property bool here: modelData.name === card.cardData.groupName
+          readonly property bool chosen: card.surface.moveChoice === index
+
+          width: moveColumn.width
+          height: moveRowLabel.implicitHeight + Style.space(8)
+          radius: Style.cornerRadius
+          color: chosen ? Style.selectedFill
+            : (moveRowArea.containsMouse ? Style.hoverFill : "transparent")
+          enabled: !here
+          opacity: here ? 0.4 : 1
+
+          Row {
+            anchors.left: parent.left
+            anchors.leftMargin: Style.spacing.xs
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Style.spacing.xs
+
+            Rectangle {
+              anchors.verticalCenter: parent.verticalCenter
+              width: Style.space(4)
+              height: parent.implicitHeight
+              radius: Style.cornerRadius
+              color: modelData.color !== "" ? modelData.color : Util.alpha(Color.menu.text, 0.3)
+            }
+
+            Text {
+              id: moveRowLabel
+              text: modelData.label + (here ? " (here)" : "")
+              color: Color.menu.text
+              font.family: Style.font.menuFamily
+              font.pixelSize: Style.font.caption
+              textFormat: Text.PlainText
+            }
+          }
+
+          MouseArea {
+            id: moveRowArea
+            anchors.fill: parent
+            enabled: parent.enabled
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onEntered: card.surface.moveChoice = parent.index
+            onClicked: {
+              card.overview.moveSpace(card.cardData.slot, modelData.name)
+              card.surface.closeMoveMenu()
+            }
+          }
+        }
+      }
     }
   }
 
@@ -264,7 +441,11 @@ Rectangle {
       acceptedButtons: Qt.LeftButton
       hoverEnabled: true
       cursorShape: Qt.PointingHandCursor
-      onClicked: card.overview.activateCard(card.cardData)
+      onClicked: {
+        if (card.surface.abandonEditUnless(card.cardData.slot, card.cardData.groupName)) return
+        card.surface.closeMoveMenu()
+        card.overview.activateCard(card.cardData)
+      }
       onEntered: card.surface.selectSpace(card.cardData)
     }
   }

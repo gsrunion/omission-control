@@ -17,10 +17,11 @@ Row {
       { key: "Enter", what: "go to space" },
       { key: "arrows", what: "move" },
       { key: "drag", what: "window to space" },
-      { key: "drag strip", what: "space to group" },
+      { key: "m", what: "move space to group" },
       { key: "n", what: "new group" },
       { key: "r", what: "rename group" },
       { key: "x", what: "delete group" },
+      { key: "del", what: "delete space" },
       { key: "/", what: "filter" },
       { key: "Esc", what: "close" }
     ]

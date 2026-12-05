@@ -1,10 +1,9 @@
 # Omission Control
 
-Mission Control for Omarchy. (The name is Omarchy + Mission Control, and it
-was too good to pass up.)
+Omarchy + Mission Control = Omission Control. The name was too good to pass up.
 
 A Mac-style Mission Control overlay for [Omarchy](https://omarchy.org) / Hyprland,
-built as an [Omarchy shell plugin](https://omarchy.org).
+built as an Omarchy shell plugin.
 
 Every workspace on your screen at once, arranged into **groups** — and a group is
 not a tag, it is a *mode of operation*. "Day job", "Comms", "Shop" each get a row;
@@ -13,7 +12,7 @@ Click a window and you are there. Drag a window onto another space and it moves.
 Drag a space's header strip onto another row and it joins that mode.
 
 ```
-Mission Control  eDP-1        3 groups · 10 spaces · 6 windows              +
+Omission Control  eDP-1      3 groups · 10 spaces · 6 windows              +
 ┌────────────┐ ┌─1 pi ─────┐ ┌─2 ──────────┐
 │ Day job    │ │ ▒▒▒▒▒▒▒▒▒ │ │ ▒▒▒▒▒▒▒▒▒  │        live previews, no screenshots
 │ 2 spaces   │ └───────────┘ └─────────────┘
@@ -21,7 +20,7 @@ Mission Control  eDP-1        3 groups · 10 spaces · 6 windows              +
 │ Comms      │ │ ▒▒▒▒▒▒ │ │ ▒▒▒▒▒▒ │ │ empty │
 │ 1 space    │ └────────┘ └────────┘ └───────┘
 ├────────────┤ ┌─6 ─────┐ ┌─7 ─────┐
-│ Unassigned │ │        │ │        │
+│ Default    │ │        │ │        │
 │ 5 spaces   │ └────────┘ └────────┘
 ```
 
@@ -44,6 +43,8 @@ Design rules this plugin holds to:
   describe in keys.
 - **Your layout is data, not compositor state.** Groups live in one JSON file you
   can back up, sync, or edit in a text editor.
+- **Nothing is destroyed quietly.** Deleting a space or a group that still has
+  windows open asks first, and says how many windows it is about to close.
 
 ## Install
 
@@ -51,32 +52,32 @@ Requirements: Omarchy (the `omarchy` shell, Quickshell 0.3+), Hyprland.
 
 ```sh
 git clone https://github.com/gsrunion/omission-control \
-  ~/.config/omarchy/plugins/gsrunion.mission-control
-omarchy plugin enable gsrunion.mission-control
+  ~/.config/omarchy/plugins/gsrunion.omission-control
+omarchy plugin enable gsrunion.omission-control
 omarchy restart shell
 ```
 
 Then bind it to a key. In `~/.config/hypr/hyprland.lua`:
 
 ```lua
-omarchy.bind({ "SUPER", "UP", "Mission Control",
-  function() omarchy.shell.toggle("gsrunion.mission-control") end })
+omarchy.bind({ "SUPER", "UP", "Omission Control",
+  function() omarchy.shell.toggle("gsrunion.omission-control") end })
 ```
 
-Or add the **Mission Control** bar widget to the bar (Omarchy → Bar → edit) and
+Or add the **Omission Control** bar widget to the bar (Omarchy → Bar → edit) and
 click it.
 
 Or put it in the Omarchy menu. Add to
 `~/.config/omarchy/extensions/omarchy-menu.jsonc`:
 
 ```jsonc
-"mission-control": {"icon":"","label":"Mission Control",
+"omission-control": {"icon":"","label":"Omission Control",
   "description":"Every workspace, grouped into modes of operation",
   "aliases":["mission","groups","modes","overview"],
-  "action":"omarchy-shell shell toggle gsrunion.mission-control"},
+  "action":"omarchy-shell shell toggle gsrunion.omission-control"},
 ```
 
-It then appears in the Super menu, and `omarchy menu summon mission-control`
+It then appears in the Super menu, and `omarchy menu summon omission-control`
 opens it from a script.
 
 ## Using it
@@ -89,18 +90,32 @@ opens it from a script.
 | `1`–`9`, `0` | jump to space 1–10 in the selected row's group |
 | `n` | new group |
 | `r` | rename the selected group |
-| `x` | delete the selected group (its spaces become unassigned) |
+| `m` | move the selected space to another group (arrows, then `Enter`) |
+| `Delete` | delete the selected space — asks first if it has windows |
+| `x` | delete the selected group and every space in it — asks first |
 | `/` | filter windows by title |
-| `Esc` | close (once more to leave filter mode) |
+| `Esc` | close (once more to leave filter mode, or to back out of a menu) |
 
 With the mouse:
 
 - **Click a window** — focus it and close the overlay.
 - **Drag a window** onto a space card — move the window there.
 - **Drag a space's header strip** onto another row — move that space to the group.
-- **`+` / `−` on a group** — give it another space or take one back.
-- **Double-click a space's header strip** — name it ("pi", "mail", "the CAD one").
+- **`⤢` on a space** — the same thing as a menu, if dragging is not your thing.
+- **`✕` on a space** — delete it. If windows are open on it you are asked first,
+  because closing them cannot be undone.
+- **`🖉` `⤢` `✕` on a space** — name it ("pi", "mail", "the CAD one"), move it to
+  another group, or delete it. Double-clicking the strip names it too.
+- **`🖉` `+` `−` `🗑` on a group** — rename it, give it another space, take one
+  back, or delete the group and every space in it (asked first, same rule).
+- **`↺` on the Default row** — bring back the spaces you deleted on this monitor.
+- **Typing a name** — `Enter` keeps it, `Esc` or a click anywhere else throws it
+  away, so a half-typed name never lands in the config.
 - **`+` in the header** — new group.
+
+A space you delete is not unbound from Hyprland, it is hidden: the slot stops
+being drawn until you bring it back with `↺`. If a window lands on a hidden space
+it reappears by itself — a space with windows on it is never hidden.
 
 Groups can be pinned to one monitor (a group that belongs to your ultrawide will
 not clutter the laptop). A group with no spaces on the current monitor still gets
@@ -108,7 +123,7 @@ a slim row, because that is where you would drop one.
 
 ## Configuration
 
-Settings and groups are stored in `~/.config/omarchy/mission-control.json`:
+Settings and groups are stored in `~/.config/omarchy/omission-control.json`:
 
 ```json
 {
@@ -133,7 +148,8 @@ Settings and groups are stored in `~/.config/omarchy/mission-control.json`:
       "names": { "1": "pi" }
     }
   ],
-  "spaces": { "7": "the CAD one" }
+  "spaces": { "7": "the CAD one" },
+  "hidden": { "eDP-1": [5] }
 }
 ```
 
@@ -153,30 +169,42 @@ it into place, and refuses any path that is not inside `~/.config`. Editing the
 file by hand is fine — the overlay re-reads it when it changes.
 
 `name` is the stable id (what scripts address); `label` is what you see. Rename
-freely, the id does not move.
+freely, the id does not move. `spaces` holds the names of spaces that are in no
+group, and `hidden` the slots deleted on each monitor.
 
 ## Scripting
 
 Everything the UI can do is also an IPC call, so a Lua keybind, a script, or an
-agent can drive it:
+agent can drive it. Arguments are passed one per word, bare:
 
 ```sh
-omarchy-shell gsrunion.mission-control open
-omarchy-shell gsrunion.mission-control toggle
-omarchy-shell gsrunion.mission-control focusGroup '["group1"]'
-omarchy-shell gsrunion.mission-control focusSpace '["group1", 2]'
-omarchy-shell gsrunion.mission-control newGroup '["Comms"]'
-omarchy-shell gsrunion.mission-control renameGroup '["group1","Day job"]'
-omarchy-shell gsrunion.mission-control recolorGroup '["group1","#9ece6a"]'
-omarchy-shell gsrunion.mission-control addSpace '["group1"]'
-omarchy-shell gsrunion.mission-control nameSpace '["group1",2,"mail"]'
-omarchy-shell gsrunion.mission-control assignSlot '[7,"group2"]'
-omarchy-shell gsrunion.mission-control set '["previews","icon"]'
-omarchy-shell gsrunion.mission-control config
+omarchy-shell gsrunion.omission-control open
+omarchy-shell gsrunion.omission-control toggle
+omarchy-shell gsrunion.omission-control focusGroup group1
+omarchy-shell gsrunion.omission-control focusSpace group1 2
+omarchy-shell gsrunion.omission-control newGroup Comms
+omarchy-shell gsrunion.omission-control renameGroup group1 "Day job"
+omarchy-shell gsrunion.omission-control recolorGroup group1 "#9ece6a"
+omarchy-shell gsrunion.omission-control addSpace group1
+omarchy-shell gsrunion.omission-control nameSpace group1 2 mail
+omarchy-shell gsrunion.omission-control moveSpace 7 group2
+omarchy-shell gsrunion.omission-control deleteSpace 7 eDP-1
+omarchy-shell gsrunion.omission-control deleteGroup group2
+omarchy-shell gsrunion.omission-control showAllHidden eDP-1
+omarchy-shell gsrunion.omission-control set previews icon
+omarchy-shell gsrunion.omission-control config
 ```
 
 `focusGroup` is the interesting one for a keybind: it jumps to the first space of
 a mode, which is a one-key switch between ways of working.
+
+`deleteSpace` and `deleteGroup` are the ones that ask before closing windows. A
+script that has already decided can answer for the overlay:
+
+```sh
+omarchy-shell gsrunion.omission-control deleteSpace 7 eDP-1
+omarchy-shell gsrunion.omission-control answerConfirm true
+```
 
 ## How it is put together
 
@@ -186,6 +214,7 @@ Surface.qml          one fullscreen panel per monitor; keyboard, layout, drag gh
 GroupRow.qml         one row: the group's label box and its spaces
 SpaceCard.qml        one space: header strip + window previews
 WindowTile.qml       one window: live copy or icon, draggable
+Confirm.qml          the dialog in front of anything that closes windows
 Header.qml Footer.qml IconButton.qml BarWidget.qml
 Groups.js            the group model — pure JS, no Qt, fully unit-tested
 Model.js             live Hyprland state -> rows; geometry; dispatch strings
@@ -217,12 +246,12 @@ original to this plugin.
 Version 0.1.0 — working, used daily on a laptop + ultrawide, but young. Known
 rough edges:
 
-- Editing a group or space name needs a click into the field; there is no
-  click-outside-to-cancel yet.
 - Settings are edited by hand or over IPC; there is no settings panel in the UI.
 - Hot reload of the plugin inside a running shell is unreliable — restart the
   shell after editing (`omarchy restart shell`).
 - Live previews cost GPU. `set previews icon` if your laptop gets warm.
+- A group's colour is chosen for you; there is no colour picker yet beyond
+  `recolorGroup`.
 
 ## Licence
 

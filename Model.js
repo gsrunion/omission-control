@@ -1,8 +1,8 @@
-// Model.js — turning live Hyprland state into Mission Control rows.
+// Model.js — turning live Hyprland state into Omission Control rows.
 //
 // Pure JavaScript (see Groups.js for why). The geometry and Hyprland-reading
 // helpers are vendored from moorgrove.overview (MIT, Copyright 2026 moorgrove)
-// under that licence; the row model below is original to Mission Control.
+// under that licence; the row model below is original to Omission Control.
 // Vendored parts are marked.
 //
 // Copyright 2026 Steve Runion. SPDX-License-Identifier: MIT
@@ -41,7 +41,7 @@ function isAddress(value) {
 }
 
 function isWorkspaceId(value) {
-  // Hyprland accepts named and special workspaces; Mission Control only ever
+  // Hyprland accepts named and special workspaces; Omission Control only ever
   // dispatches a positive number, so anything else is refused here.
   var id = Number(value)
   return isFinite(id) && id >= 1 && WORKSPACE_PATTERN.test(String(id))
@@ -264,6 +264,9 @@ function monitorSlots(workspaces, monitorName, isPrimary, options) {
   var mineBound = bound[monitorName] || []
   var reserved = boundElsewhere(bound, monitorName)
   var minimum = Math.max(1, Math.min(10, Number(settings.minSpaces) || 4))
+  // Slots the user closed on this monitor. The caller has already dropped any
+  // of these that have windows on them: a space in use is never hidden.
+  var hidden = Array.isArray(settings.hidden) ? settings.hidden : []
 
   var values = (workspaces && workspaces.values) || []
   var mine = []
@@ -296,6 +299,7 @@ function monitorSlots(workspaces, monitorName, isPrimary, options) {
 
     var slot = slotOf(id)
     usedSlots[slot] = true
+    if (hidden.indexOf(slot) !== -1) continue
     mine.push({ id: id, slot: slot, label: String(slot), workspace: workspace, special: false })
   }
 
@@ -307,7 +311,7 @@ function monitorSlots(workspaces, monitorName, isPrimary, options) {
   ceiling = Math.min(10, ceiling)
 
   for (var slot2 = 1; slot2 <= ceiling; slot2++) {
-    if (usedSlots[slot2]) continue
+    if (usedSlots[slot2] || hidden.indexOf(slot2) !== -1) continue
     var candidate = monitorBlock(bound, monitorName) + slot2 - 1
     if (usedAnywhere[candidate] || reserved[candidate]) continue
     mine.push({ id: candidate, slot: slot2, label: String(slot2), workspace: null, special: false })
@@ -327,14 +331,15 @@ function specialLabel(workspace, id) {
 
 // The heart of the plugin: config + live workspaces -> rows of cards.
 //
-// One row per group (in config order), then one "Unassigned" row holding every
+// One row per group (in config order), then one "Default" row holding every
 // space no group owns, then the scratchpads. A group pinned to another monitor
 // is not shown here at all.
 function buildRows(config, workspaces, monitorName, isPrimary, options) {
   var settings = options || {}
   var collected = monitorSlots(workspaces, monitorName, isPrimary, {
     boundIds: settings.boundIds || {},
-    minSpaces: settings.minSpaces || 4
+    minSpaces: settings.minSpaces || 4,
+    hidden: settings.hidden || []
   })
 
   var slots = collected.slots
@@ -357,7 +362,7 @@ function buildRows(config, workspaces, monitorName, isPrimary, options) {
     rows.push(row)
   }
 
-  var loose = { kind: "unassigned", name: "", label: "Unassigned", color: "", cards: [] }
+  var loose = { kind: "unassigned", name: "", label: "Default", color: "", cards: [] }
   var showEmpty = settings.showEmpty !== false
 
   for (var s = 0; s < slots.length; s++) {
@@ -403,7 +408,7 @@ function buildRows(config, workspaces, monitorName, isPrimary, options) {
 }
 
 // Card sizing for a whole screen. Every row shares one card width so the
-// columns line up into a grid, the way Mission Control lays its windows out;
+// columns line up into a grid, the way Omission Control lays its windows out;
 // a group with fewer spaces simply leaves the right-hand cells empty. If the
 // rows do not fit vertically everything shrinks together, keeping the aspect.
 function layoutFor(rows, areaWidth, areaHeight, aspect, gap, labelWidth, maxCardWidth) {
