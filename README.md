@@ -106,11 +106,12 @@ With the mouse:
   because closing them cannot be undone.
 - **`🖉` `⤢` `✕` on a space** — name it ("pi", "mail", "the CAD one"), move it to
   another group, or delete it. Double-clicking the strip names it too.
-- **`🖉` `+` `−` `🗑` on a group** — rename it, give it another space, take one
-  back, or delete the group and every space in it (asked first, same rule).
-  `+` looks for a space with nothing in it, so a new space is an empty room and
-  not somebody else's workspace with its windows still in it. Taking a group's
-  last space back ends the group: a mode with no room in it is not a mode.
+- **`🖉` `+` `🗑` on a group** — rename it, give it another space, or delete the
+  group and every space in it (asked first, same rule). `+` looks for a space
+  with nothing in it, so a new space is an empty room and not somebody else's
+  workspace with its windows still in it. Spaces leave a group one at a time,
+  with `⤢` or a drag onto another row; a group that loses its last space ends
+  with it, because a mode with no room in it is not a mode.
 - **`↺` on the Default row** — bring back the spaces you deleted on this monitor.
 - **Typing a name** — the old name arrives selected, so typing replaces it.
   `Enter` keeps it, `Esc` or a click anywhere else throws it away, so a

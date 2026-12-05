@@ -182,15 +182,6 @@ Item {
 
       IconButton {
         visible: row.isGroup
-        glyph: "\u{f068}"
-        tip: row.rowData.cards.length === 1
-          ? "Take this group's only space back to Default; the group ends with it"
-          : "Take this group's last space back"
-        onClicked: row.overview.removeSpace(row.rowData.name, row.rowData.cards[row.rowData.cards.length - 1].slot)
-      }
-
-      IconButton {
-        visible: row.isGroup
         glyph: "\u{f1f8}"
         danger: true
         tip: "Delete this group and every space in it"
