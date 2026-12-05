@@ -108,9 +108,13 @@ With the mouse:
   another group, or delete it. Double-clicking the strip names it too.
 - **`🖉` `+` `−` `🗑` on a group** — rename it, give it another space, take one
   back, or delete the group and every space in it (asked first, same rule).
+  `+` looks for a space with nothing in it, so a new space is an empty room and
+  not somebody else's workspace with its windows still in it. Taking a group's
+  last space back ends the group: a mode with no room in it is not a mode.
 - **`↺` on the Default row** — bring back the spaces you deleted on this monitor.
-- **Typing a name** — `Enter` keeps it, `Esc` or a click anywhere else throws it
-  away, so a half-typed name never lands in the config.
+- **Typing a name** — the old name arrives selected, so typing replaces it.
+  `Enter` keeps it, `Esc` or a click anywhere else throws it away, so a
+  half-typed name never lands in the config.
 - **`+` in the header** — new group.
 
 A space you delete is not unbound from Hyprland, it is hidden: the slot stops
@@ -165,8 +169,14 @@ Settings and groups are stored in `~/.config/omarchy/omission-control.json`:
 | `minSpaces` | 1–10 | spaces always shown per monitor, even when empty |
 
 Writes go through `bin/mc-config`, which writes to a temporary file and renames
-it into place, and refuses any path that is not inside `~/.config`. Editing the
-file by hand is fine — the overlay re-reads it when it changes.
+it into place, keeps the copy it replaced as `omission-control.json.bak`, and
+refuses any path that is not inside `~/.config`. Nothing is written until the
+file has been read once, so a plugin that has not loaded yet cannot blank your
+groups.
+
+Editing the file by hand is fine. A rename-based write is invisible to a file
+watcher, so the file is read again every time the overlay opens; a script that
+edits it while the overlay is shut is picked up on the next open.
 
 `name` is the stable id (what scripts address); `label` is what you see. Rename
 freely, the id does not move. `spaces` holds the names of spaces that are in no
@@ -185,7 +195,7 @@ omarchy-shell gsrunion.omission-control focusSpace group1 2
 omarchy-shell gsrunion.omission-control newGroup Comms
 omarchy-shell gsrunion.omission-control renameGroup group1 "Day job"
 omarchy-shell gsrunion.omission-control recolorGroup group1 "#9ece6a"
-omarchy-shell gsrunion.omission-control addSpace group1
+omarchy-shell gsrunion.omission-control addSpace group1 eDP-1
 omarchy-shell gsrunion.omission-control nameSpace group1 2 mail
 omarchy-shell gsrunion.omission-control moveSpace 7 group2
 omarchy-shell gsrunion.omission-control deleteSpace 7 eDP-1
@@ -196,7 +206,9 @@ omarchy-shell gsrunion.omission-control config
 ```
 
 `focusGroup` is the interesting one for a keybind: it jumps to the first space of
-a mode, which is a one-key switch between ways of working.
+a mode, which is a one-key switch between ways of working. `addSpace` takes a
+monitor because "empty" is per monitor: it claims a space with no windows on it
+and, if that space had been deleted, brings it back.
 
 `deleteSpace` and `deleteGroup` are the ones that ask before closing windows. A
 script that has already decided can answer for the overlay:

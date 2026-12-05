@@ -340,3 +340,24 @@ describe('a claimed space is not a deleted one', () => {
     deep(config.hidden, { 'eDP-1': [6] });
   });
 });
+
+describe('a plus button adds an empty space', () => {
+  const one = (slots) => G.normalize({
+    groups: [{ name: 'work', label: 'Work', slots: slots }]
+  }).config;
+
+  it('skips a free slot that already has windows in it', () => {
+    const result = G.addSpace(one([1]), 'work', [2, 3]);
+    deep(G.findGroup(result.config, 'work').slots, [1, 4]);
+  });
+
+  it('takes a busy space when every free one is lived in', () => {
+    const busy = [4, 5, 6, 7, 8, 9, 10];
+    const result = G.addSpace(one([1, 2, 3]), 'work', busy);
+    deep(G.findGroup(result.config, 'work').slots, [1, 2, 3, 4]);
+  });
+
+  it('still works when nothing is said about windows', () => {
+    deep(G.findGroup(G.addSpace(one([1]), 'work').config, 'work').slots, [1, 2]);
+  });
+});

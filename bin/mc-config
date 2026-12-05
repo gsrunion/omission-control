@@ -86,6 +86,19 @@ def write(path):
             stream.flush()
             os.fsync(stream.fileno())
         os.chmod(temporary, 0o644)
+
+        # Keep the copy being replaced. A bad write is easy to make and hard to
+        # notice, and a group nobody can get back is a bad way to find out.
+        if os.path.exists(path):
+            try:
+                with open(path, "r", encoding="utf-8") as source:
+                    previous = source.read()
+                if previous.strip() and previous != text:
+                    with open(path + ".bak", "w", encoding="utf-8") as backup:
+                        backup.write(previous)
+            except OSError:
+                pass
+
         os.replace(temporary, path)
     except OSError as error:
         try:

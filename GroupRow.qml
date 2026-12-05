@@ -63,6 +63,21 @@ Item {
       color: row.rowData.color !== "" ? row.rowData.color : Util.alpha(Color.menu.text, 0.3)
     }
 
+    // Under the name and the buttons on purpose: a click anywhere in the box
+    // selects the row, but a click in the rename field has to reach the field.
+    MouseArea {
+      anchors.fill: parent
+      acceptedButtons: Qt.LeftButton
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: {
+        if (row.surface.cancelEditIfAny()) return
+        row.surface.closeMoveMenu()
+        row.surface.selectRow(row.rowIndex)
+      }
+      onDoubleClicked: if (row.isGroup) row.surface.beginGroupRename(row.rowData)
+    }
+
     Column {
       id: names
       anchors.left: swatch.right
@@ -85,17 +100,26 @@ Item {
           font.pixelSize: Style.font.body
           font.bold: true
           selectByMouse: true
-          property bool committed: false
+
+          // Qt emits editingFinished *before* accepted, so the commit lives in
+          // accepted alone. Losing focus is what a click outside amounts to, and
+          // that is the only thing left to cancel the name.
+          property bool done: false
           onAccepted: {
-            committed = true
+            done = true
             row.surface.commitGroupName(text)
           }
-          // Focus going away means the click landed elsewhere: throw the name
-          // away rather than keep half of what was typed.
-          onEditingFinished: if (!committed) row.surface.cancelEdit()
-          onActiveFocusChanged: if (!activeFocus && !committed) row.surface.cancelEdit()
-          Keys.onEscapePressed: row.surface.cancelEdit()
-          Component.onCompleted: forceActiveFocus()
+          Keys.onEscapePressed: {
+            done = true
+            row.surface.cancelEdit()
+          }
+          onActiveFocusChanged: if (!activeFocus && !done) row.surface.cancelEdit()
+          Component.onCompleted: {
+            forceActiveFocus()
+            // Select the whole name so typing replaces it, which is what a
+            // rename on a Mac does; a bare cursor just inserts.
+            Qt.callLater(selectAll)
+          }
         }
       }
 
@@ -121,19 +145,6 @@ Item {
       }
     }
 
-    MouseArea {
-      anchors.fill: parent
-      acceptedButtons: Qt.LeftButton
-      hoverEnabled: true
-      cursorShape: Qt.PointingHandCursor
-      onClicked: {
-        if (row.surface.cancelEditIfAny()) return
-        row.surface.closeMoveMenu()
-        row.surface.selectRow(row.rowIndex)
-      }
-      onDoubleClicked: if (row.isGroup) row.surface.beginGroupRename(row.rowData)
-    }
-
     // Under the name, not beside it: a group's name needs the whole width, and
     // these are not something to hide behind a hover nobody knows about. Last
     // in the box so a press on a button is a press on the button.
@@ -156,8 +167,8 @@ Item {
       IconButton {
         visible: row.isGroup
         glyph: "\u{f067}"
-        tip: "Add a space to this group"
-        onClicked: row.overview.addSpace(row.rowData.name)
+        tip: "Add an empty space to this group"
+        onClicked: row.overview.addSpace(row.rowData.name, row.surface.monitorName)
       }
 
       IconButton {

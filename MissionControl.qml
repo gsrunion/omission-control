@@ -60,7 +60,10 @@ Item {
         onLoaded: root.readConfig(text())
 
         onLoadFailed: {
-            // No file yet is the normal state right after install.
+            // No file yet is the normal state right after install. Once a good
+            // read has happened a later failure is a hiccup, not a reason to
+            // forget every group.
+            if (root.configReady) return
             root.config = Groups.defaultConfig()
             root.configProblems = []
             root.configReady = true
@@ -86,6 +89,24 @@ Item {
         }
     }
 
+    /// The watcher on the config file stops reporting as soon as a write
+    /// replaces the file, which is how every write here is done. So the file is
+    /// read again on every open: a hand edit or a script edit is picked up, and
+    /// a stale in-memory copy never overwrites one.
+    Process {
+        id: reader
+        command: ["/bin/cat", root.configPath]
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                var body = text.trim()
+                // An empty read means the file is gone or unreadable, which is
+                // not a reason to forget the groups already in memory.
+                if (body !== "") root.readConfig(body)
+            }
+        }
+    }
+
     Process {
         id: notifier
         property string title: "Omission Control"
@@ -99,6 +120,13 @@ Item {
     }
 
     function saveConfig() {
+        // Nothing may be written before the file has been read. A reload that
+        // has not loaded yet holds the empty default config, and writing that
+        // out would erase every group.
+        if (!root.configReady) {
+            console.warn("[omission-control] refused to write the config before reading it")
+            return
+        }
         var text = Groups.serializeConfig(root.config)
         if (text === root.lastWritten) return
         root.lastWritten = text
@@ -156,8 +184,9 @@ Item {
     property string filterText: ""
 
     function open(payloadJson) {
-        rulesProcess.running = true
+        reader.running = true
         root.opened = true
+        rulesProcess.running = true
     }
 
     function close() {
@@ -587,8 +616,28 @@ Item {
         return root.apply(Groups.recolorGroup(root.config, name, color))
     }
 
-    function addSpace(name) {
-        return root.apply(Groups.addSpace(root.config, name))
+    /// Which of a monitor's ten spaces already have windows in them.
+    ///
+    /// The plus button asks for this so a group is handed an empty room instead
+    /// of a workspace lifted out of Default with everything still in it.
+    function busySlots(monitorName) {
+        var monitor = root.monitorNameOr(monitorName)
+        var block = Model.monitorBlock(root.boundIds, monitor)
+        var out = []
+        var workspaces = Hyprland.workspaces && Hyprland.workspaces.values
+          ? Hyprland.workspaces.values : []
+        for (var i = 0; i < workspaces.length; i++) {
+            var workspace = workspaces[i]
+            if (!workspace) continue
+            var id = Number(workspace.id)
+            if (id < block || id > block + 9) continue
+            if (root.clientsOn(id).length > 0) out.push(Model.slotOf(id))
+        }
+        return out
+    }
+
+    function addSpace(name, monitorName) {
+        return root.apply(Groups.addSpace(root.config, name, root.busySlots(monitorName)))
     }
 
     function removeSpace(name, slot) {
@@ -706,8 +755,8 @@ Item {
             return root.recolorGroup(group, color)
         }
 
-        function addSpace(group: string): boolean {
-            return root.addSpace(group)
+        function addSpace(group: string, monitor: string): boolean {
+            return root.addSpace(group, monitor)
         }
 
         function removeSpace(group: string, slot: int): boolean {

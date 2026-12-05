@@ -532,20 +532,35 @@ function detach(next, ownerName, slot) {
     next.groups = next.groups.filter(function (group) { return group.name !== from.name })
 }
 
-function addSpace(config, name) {
+/// Give a group another space.
+///
+/// `occupied` lists the slot numbers that already have windows in them. A plus
+/// button means "another room, empty", so an empty slot is preferred; only when
+/// every free slot is lived in does a space with windows in it get pulled in.
+function addSpace(config, name, occupied) {
   var group = findGroup(config, name)
   if (!group) return { config: config, problem: "no such group" }
   var free = freeSlots(config)
   if (free.length === 0) return { config: config, problem: "all " + MAX_SLOTS + " spaces are in a group" }
 
+  // An empty room if there is one. Every free slot has windows in it only when
+  // the whole grid is busy, and then moving one in is the only thing to do.
+  var slot = free[0]
+  var busy = {}
+  if (Array.isArray(occupied)) {
+    for (var o = 0; o < occupied.length; o++) busy[Number(occupied[o])] = true
+    for (var f = 0; f < free.length; f++) {
+      if (!busy[free[f]]) { slot = free[f]; break }
+    }
+  }
+
   var next = clone(config)
   var target = findGroup(next, name)
-  target.slots.push(free[0])
+  target.slots.push(slot)
   target.slots.sort(function (a, b) { return a - b })
-  reveal(next, free[0])
+  reveal(next, slot)
   return { config: next, problem: "" }
 }
-
 function removeSpace(config, name, slot) {
   var group = findGroup(config, name)
   if (!group) return { config: config, problem: "no such group" }

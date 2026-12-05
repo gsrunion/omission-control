@@ -107,6 +107,9 @@ Rectangle {
     Loader {
       id: nameField
       active: card.renaming
+      // Above the strip's own MouseArea, which covers the whole strip to drag
+      // the space: a click in the field has to land in the field.
+      z: 2
       anchors.left: slotBadge.right
       anchors.leftMargin: Style.spacing.sm
       anchors.right: actions.left
@@ -120,17 +123,26 @@ Rectangle {
         font.family: Style.font.menuFamily
         font.pixelSize: Style.font.body
         selectByMouse: true
-        property bool committed: false
+
+        // Qt emits editingFinished *before* accepted, so the commit lives in
+        // accepted alone. Losing focus is what a click outside amounts to, and
+        // that is the only thing left to cancel the name.
+        property bool done: false
         onAccepted: {
-          committed = true
+          done = true
           card.surface.commitSpaceName(text)
         }
-        // Losing focus is not the same as pressing Enter: it means the click
-        // went somewhere else, so the name is thrown away.
-        onEditingFinished: if (!committed) card.surface.cancelEdit()
-        onActiveFocusChanged: if (!activeFocus && !committed) card.surface.cancelEdit()
-        Keys.onEscapePressed: card.surface.cancelEdit()
-        Component.onCompleted: forceActiveFocus()
+        Keys.onEscapePressed: {
+          done = true
+          card.surface.cancelEdit()
+        }
+        onActiveFocusChanged: if (!activeFocus && !done) card.surface.cancelEdit()
+        Component.onCompleted: {
+          forceActiveFocus()
+          // Select the whole name so typing replaces it, which is what a rename
+          // on a Mac does; a bare cursor just inserts.
+          Qt.callLater(selectAll)
+        }
       }
     }
 
