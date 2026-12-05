@@ -50,6 +50,20 @@ Design rules this plugin holds to:
 
 Requirements: Omarchy (the `omarchy` shell, Quickshell 0.3+), Hyprland.
 
+There is no plugin registry to submit to; Omarchy installs plugins straight from
+git, so the repository *is* the distribution channel:
+
+```sh
+omarchy plugin add https://github.com/gsrunion/omission-control.git --enable
+omarchy restart shell
+```
+
+That clones the repo, reads the id out of `manifest.json`, drops it in
+`~/.config/omarchy/plugins/gsrunion.omission-control`, and asks where on the bar
+to put the widget. Because it is a git checkout, `omarchy plugin update` pulls
+newer commits later. A manual clone works too, and is what to use if you want to
+hack on it:
+
 ```sh
 git clone https://github.com/gsrunion/omission-control \
   ~/.config/omarchy/plugins/gsrunion.omission-control
