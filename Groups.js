@@ -281,6 +281,17 @@ function normalize(raw) {
     problems.push("more groups than " + MAX_GROUPS + "; the extras were dropped")
   }
 
+  // A space a group holds is on the grid, so it cannot also be deleted: the
+  // group wins and the deletion is forgotten, on every monitor.
+  var monitors = Object.keys(config.hidden)
+  for (var m = 0; m < monitors.length; m++) {
+    var left = config.hidden[monitors[m]].filter(function (slot) {
+      return claimed[slot] === undefined
+    })
+    if (left.length > 0) config.hidden[monitors[m]] = left
+    else delete config.hidden[monitors[m]]
+  }
+
   return { config: config, problems: problems }
 }
 
@@ -485,22 +496,40 @@ function assignSlot(config, slot, groupName) {
   if (target && owner && owner.name === target.name) return { config: config, problem: "" }
   if (!target && !owner) return { config: config, problem: "" }
 
-  if (owner && owner.slots.length === 1 && (!target || target.name !== owner.name)) {
-    return { config: config, problem: "'" + owner.label + "' keeps at least one space" }
-  }
-
   var next = clone(config)
-  if (owner) {
-    var from = findGroup(next, owner.name)
-    from.slots = from.slots.filter(function (value) { return value !== slot })
-    if (from.names) delete from.names[String(slot)]
-  }
+  if (owner) detach(next, owner.name, slot)
   if (target) {
     var to = findGroup(next, target.name)
     to.slots.push(slot)
     to.slots.sort(function (a, b) { return a - b })
+    reveal(next, slot)
   }
   return { config: next, problem: "" }
+}
+
+/// A slot a group has taken is on the grid again, so no monitor keeps it hidden.
+function reveal(next, slot) {
+  var hidden = next.hidden || {}
+  var monitors = Object.keys(hidden)
+  for (var i = 0; i < monitors.length; i++) {
+    var left = hidden[monitors[i]].filter(function (value) { return value !== slot })
+    if (left.length > 0) hidden[monitors[i]] = left
+    else delete hidden[monitors[i]]
+  }
+}
+
+/// Take a space out of the group that holds it.
+///
+/// A group that loses its last space does not stay behind as an empty row: it
+/// goes with the space, the same way it goes when its last space is deleted. A
+/// group is a mode of operation, and a mode with no room in it is not a mode.
+function detach(next, ownerName, slot) {
+  var from = findGroup(next, ownerName)
+  if (!from) return
+  from.slots = from.slots.filter(function (value) { return value !== slot })
+  if (from.names) delete from.names[String(slot)]
+  if (from.slots.length === 0)
+    next.groups = next.groups.filter(function (group) { return group.name !== from.name })
 }
 
 function addSpace(config, name) {
@@ -513,6 +542,7 @@ function addSpace(config, name) {
   var target = findGroup(next, name)
   target.slots.push(free[0])
   target.slots.sort(function (a, b) { return a - b })
+  reveal(next, free[0])
   return { config: next, problem: "" }
 }
 
@@ -521,12 +551,9 @@ function removeSpace(config, name, slot) {
   if (!group) return { config: config, problem: "no such group" }
   slot = sanitizeSlot(slot)
   if (!slot || group.slots.indexOf(slot) === -1) return { config: config, problem: "that space is not in the group" }
-  if (group.slots.length === 1) return { config: config, problem: "'" + group.label + "' keeps at least one space" }
 
   var next = clone(config)
-  var target = findGroup(next, name)
-  target.slots = target.slots.filter(function (value) { return value !== slot })
-  if (target.names) delete target.names[String(slot)]
+  detach(next, group.name, slot)
   return { config: next, problem: "" }
 }
 

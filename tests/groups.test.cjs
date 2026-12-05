@@ -158,10 +158,18 @@ describe('operations', () => {
     deep(G.findGroup(result.config, 'comms').slots, [3]);
   });
 
-  it('will not strip the last space off a group', () => {
+  it('takes the group with it when its last space moves out', () => {
     const result = G.assignSlot(tight(), 1, 'comms');
-    assert.match(result.problem, /keeps at least one space/);
-    deep(result.config.groups[0].slots, [1]);
+    assert.equal(result.problem, '');
+    assert.equal(G.findGroup(result.config, 'work'), null);
+    deep(G.findGroup(result.config, 'comms').slots, [1, 3, 4]);
+  });
+
+  it('a group emptied into Default goes too, which is how a mode ends', () => {
+    const result = G.assignSlot(tight(), 1, '');
+    assert.equal(result.problem, '');
+    assert.equal(G.findGroup(result.config, 'work'), null);
+    assert.equal(G.groupOfSlot(result.config, 1), null);
   });
 
   it('releasing a slot to the pool is allowed', () => {
@@ -189,7 +197,11 @@ describe('operations', () => {
     deep(G.findGroup(result.config, 'work').slots, [1, 2, 5]);
     result = G.removeSpace(result.config, 'work', 5);
     deep(G.findGroup(result.config, 'work').slots, [1, 2]);
-    assert.match(G.removeSpace(tight(), 'work', 1).problem, /at least one space/);
+    // Taking the only space a group has back ends the group.
+    const dissolved = G.removeSpace(tight(), 'work', 1);
+    assert.equal(dissolved.problem, '');
+    assert.equal(G.findGroup(dissolved.config, 'work'), null);
+    assert.equal(G.groupOfSlot(dissolved.config, 1), null);
   });
 
   it('names spaces inside a group and in the pool', () => {
@@ -302,5 +314,29 @@ describe('names from the command line', () => {
     assert.equal(G.sanitizeMonitor('"eDP-1"'), 'eDP-1');
     assert.equal(G.sanitizeMonitor('eDP-1'), 'eDP-1');
     assert.equal(G.sanitizeMonitor('"eDP-1; rm -rf /"'), '');
+  });
+});
+
+describe('a claimed space is not a deleted one', () => {
+  const base = () => G.normalize({
+    groups: [{ name: 'work', label: 'Work', slots: [1] }],
+    hidden: { 'eDP-1': [1, 2, 6], 'HDMI-A-1': [1] }
+  }).config;
+
+  it('forgets a deletion for a space a group holds', () => {
+    deep(base().hidden, { 'eDP-1': [2, 6] });
+  });
+
+  it('reveals a space that is moved into a group', () => {
+    deep(G.assignSlot(base(), 2, 'work').config.hidden, { 'eDP-1': [6] });
+  });
+
+  it('reveals the space a plus button hands to a group', () => {
+    deep(G.addSpace(base(), 'work').config.hidden, { 'eDP-1': [6] });
+  });
+
+  it('leaves a deleted space deleted while nothing claims it', () => {
+    const config = G.normalize({ groups: [], hidden: { 'eDP-1': [6] } }).config;
+    deep(config.hidden, { 'eDP-1': [6] });
   });
 });

@@ -25,7 +25,7 @@ Item {
 
   readonly property bool isGroup: row.rowData.kind === "group"
   readonly property bool renaming: row.surface.editingGroup === row.rowData.name
-    && row.surface.editingSpace === ""
+    && row.surface.editingSpace === 0
   readonly property bool dropRow: row.overview.dragging && row.overview.dragKind === "space"
     && row.overview.dropSurface === row.surface && row.overview.dropIndex >= 0
 
@@ -163,8 +163,9 @@ Item {
       IconButton {
         visible: row.isGroup
         glyph: "\u{f068}"
-        tip: "Take this group's last space back"
-        enabled: row.rowData.cards.length > 1
+        tip: row.rowData.cards.length === 1
+          ? "Take this group's only space back to Default; the group ends with it"
+          : "Take this group's last space back"
         onClicked: row.overview.removeSpace(row.rowData.name, row.rowData.cards[row.rowData.cards.length - 1].slot)
       }
 
