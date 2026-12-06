@@ -417,10 +417,10 @@ Item {
   /// best answer there is.
   function blockForMonitor(monitorName) {
       var active = 0
-      var monitors = Hyprland.monitors ? Hyprland.monitors : []
-      for (var i = 0; i < monitors.length; i++) {
-          if (!monitors[i] || String(monitors[i].name) !== String(monitorName)) continue
-          active = monitors[i].activeWorkspace ? Number(monitors[i].activeWorkspace.id) : 0
+      var values = Hyprland.monitors && Hyprland.monitors.values ? Hyprland.monitors.values : []
+      for (var i = 0; i < values.length; i++) {
+          if (!values[i] || String(values[i].name) !== String(monitorName)) continue
+          active = values[i].activeWorkspace ? Number(values[i].activeWorkspace.id) : 0
           break
       }
       return Model.blockFor(root.monitorBlocks, String(monitorName), active)
@@ -745,6 +745,125 @@ Item {
       return JSON.parse(Groups.serializeConfig(root.config))
   }
 
+  // --------------------------------------------------------- app placement
+  //
+  // A space can claim an app: "Blender lives in CAD, space 7". Hyprland has no
+  // such rule, and this plugin does not write Hyprland's config, so the claim
+  // is enforced as windows appear — every openwindow is asked what it is, and
+  // one whose class a space claims is sent there. That is also the whole of
+  // restoring a layout after a reboot: whatever autostarts arrives here.
+  //
+  // Windows already open when the shell starts are left where they are. A claim
+  // says where an app belongs, not that it should be chased; `applyRules` is
+  // the manual version, for a window that arrived before the shell did.
+
+  property Connections hyprlandEvents: Connections {
+      target: Hyprland
+
+      function onRawEvent(event) {
+          if (!event || !event.name) return
+          if (String(event.name) === "openwindow") root.placeWindow(event)
+      }
+  }
+
+  function placeWindow(event) {
+      var args = Model.openWindowArgs(event)
+      if (args.address === "" || args.appId === "") return
+      root.placeApp(args.address, args.appId, args.workspace)
+  }
+
+  /// Send one window to the space that claims it. False when nothing claims it,
+  /// when that space is not on a screen that is plugged in, or when the window
+  /// is already standing in it.
+  function placeApp(address, appId, fromWorkspace) {
+      var rule = Groups.ruleForApp(root.config, appId)
+      if (!rule) return false
+
+      var monitor = root.monitorForRule(rule, root.monitorOwningWorkspace(fromWorkspace))
+      if (monitor === "") return false
+      // A space this monitor closed is not a destination: a window sent there
+      // is a window that has vanished.
+      if (Groups.isHidden(root.config, monitor, rule.slot)) return false
+
+      var id = root.workspaceIdForSlot(rule.slot, monitor)
+      if (id <= 0 || id === Number(fromWorkspace)) return false
+
+      var command = Model.moveWindowCommand(address, id)
+      if (command === "") return false
+      // Later in the same pass through the event loop: an openwindow is Hyprland
+      // still building the window, and a move issued in the same breath as a
+      // window's birth is a move it can drop.
+      Qt.callLater(function () { Hyprland.dispatch(command) })
+      return true
+  }
+
+  /// Ask every open window who it is, and move the ones a space claims.
+  function applyRules() {
+      var values = Hyprland.toplevels && Hyprland.toplevels.values ? Hyprland.toplevels.values : []
+      var moved = 0
+      for (var i = 0; i < values.length; i++) {
+          var toplevel = values[i]
+          var ipc = toplevel && toplevel.lastIpcObject ? toplevel.lastIpcObject : null
+          if (!ipc || ipc.mapped === false || ipc.hidden === true) continue
+          var address = Model.normalizeAddress(ipc.address)
+          var appId = String(ipc["class"] || "")
+          if (address === "" || appId === "") continue
+          if (root.placeApp(address, appId, root.workspaceIdOf(toplevel))) moved++
+      }
+      return moved
+  }
+
+  function workspaceIdOf(toplevel) {
+      var workspace = toplevel ? toplevel.workspace : null
+      return workspace ? Number(workspace.id) : 0
+  }
+
+  /// Which monitor a workspace id belongs to, from the block of ten it sits in.
+  function monitorOwningWorkspace(id) {
+      var values = Hyprland.monitors && Hyprland.monitors.values ? Hyprland.monitors.values : []
+      for (var i = 0; i < values.length; i++) {
+          var monitor = values[i]
+          if (!monitor) continue
+          var block = root.blockForMonitor(String(monitor.name))
+          if (Number(id) >= block && Number(id) <= block + 9) return String(monitor.name)
+      }
+      return ""
+  }
+
+  /// Where the space a rule points at really is: the monitor its group is
+  /// pinned to, failing that the monitor the window arrived on, failing that
+  /// the one being looked at. A group pinned to a screen that is switched off
+  /// has nowhere to send anything, and saying so is better than dropping the
+  /// window into the wrong block.
+  function monitorForRule(rule, fromMonitor) {
+      var group = rule.group ? Groups.findGroup(root.config, rule.group) : null
+      var wanted = group && group.monitor ? String(group.monitor) : String(fromMonitor || "")
+      if (wanted === "") wanted = Hyprland.focusedMonitor ? String(Hyprland.focusedMonitor.name) : ""
+
+      var values = Hyprland.monitors && Hyprland.monitors.values ? Hyprland.monitors.values : []
+      for (var i = 0; i < values.length; i++) {
+          if (values[i] && String(values[i].name) === wanted) return wanted
+      }
+      return ""
+  }
+
+  // ------------------------------------------------------------- app claims
+
+  function pinnedApps(groupName, slot) {
+      return Groups.appsOf(root.config, groupName, slot)
+  }
+
+  function isPinned(groupName, slot, appId) {
+      return Groups.isPinned(root.config, groupName, slot, appId)
+  }
+
+  /// One button for both halves, so a 📌 can be a toggle.
+  function togglePin(groupName, slot, appId) {
+      if (root.isPinned(groupName, slot, appId))
+          return root.apply(Groups.unpinApp(root.config, groupName, slot, appId))
+      return root.apply(Groups.pinApp(root.config, groupName, slot, appId))
+  }
+
   // -------------------------------------------------------------- surfaces
   // One overlay per screen; Quickshell adds and removes these as monitors
   // come and go.
@@ -857,6 +976,25 @@ Item {
 
       function set(key: string, value: string): boolean {
           return root.setSetting(key, value)
+      }
+
+      /// Claim an app for a space (group "" is Default), or stop claiming it.
+      function pin(group: string, slot: int, app: string): boolean {
+          return root.apply(Groups.pinApp(root.config, Groups.bare(group), slot, app))
+      }
+
+      function unpin(group: string, slot: int, app: string): boolean {
+          return root.apply(Groups.unpinApp(root.config, Groups.bare(group), slot, app))
+      }
+
+      /// What a space claims, as JSON.
+      function pinned(group: string, slot: int): string {
+          return JSON.stringify(root.pinnedApps(Groups.bare(group), slot))
+      }
+
+      /// Place the windows that were already open when the shell started.
+      function applyRules(): int {
+          return root.applyRules()
       }
   }
 }

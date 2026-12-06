@@ -622,4 +622,12 @@ describe('app claims', () => {
       { group: '', slot: 5, claim: 'steam' },
     ]);
   });
+  it('knows whether a space claims an app, glob and all', () => {
+    assert.equal(G.isPinned(claims(), 'cad', 7, 'Blender'), true);
+    assert.equal(G.isPinned(claims(), 'cad', 9, 'blender'), false);
+    assert.equal(G.isPinned(claims(), '', 5, 'steam'), true);
+    const glob = G.normalize({ groups: [{ name: 'a', slots: [1], apps: { 1: ['org.kde.*'] } }] }).config;
+    assert.equal(G.isPinned(glob, 'a', 1, 'org.kde.dolphin'), true);
+    assert.equal(G.isPinned(claims(), 'cad', 7, ''), false);
+  });
 });

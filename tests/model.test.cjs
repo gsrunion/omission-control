@@ -209,3 +209,28 @@ describe('closed spaces', () => {
     deep(rows.map(r => r.label), ['Default']);
   });
 });
+
+describe('IPC events', () => {
+  it('splits a payload, preferring parse() when the build has it', () => {
+    deep(M.eventArgs({ data: '0x1,7,blender,Title' }, 4), ['0x1', '7', 'blender', 'Title']);
+    deep(M.eventArgs({ parse: () => ['0x1', '7'], data: 'ignored' }, 2), ['0x1', '7']);
+    deep(M.eventArgs({ parse: () => { throw new Error('nope'); }, data: 'a,b' }, 2), ['a', 'b']);
+    deep(M.eventArgs(null, 2), []);
+    deep(M.eventArgs({}, 2), ['']);
+  });
+
+  it('reads an openwindow, keeping a title that has commas in it', () => {
+    const args = M.openWindowArgs({ data: '0xABC,7,blender,Scene - cut, then render' });
+    assert.equal(args.address, '0xabc');
+    assert.equal(args.workspace, 7);
+    assert.equal(args.appId, 'blender');
+    assert.equal(args.title, 'Scene - cut, then render');
+  });
+
+  it('shrugs at an event that says nothing', () => {
+    const args = M.openWindowArgs({ data: '' });
+    assert.equal(args.address, '');
+    assert.equal(args.workspace, 0);
+    assert.equal(args.appId, '');
+  });
+});

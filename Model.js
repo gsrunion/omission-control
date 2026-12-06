@@ -254,6 +254,42 @@ function blockFor(blocks, monitorName, activeWorkspaceId) {
   return 1
 }
 
+// ------------------------------------------------------------- IPC events
+//
+// Quickshell passes a Hyprland IPC event across as an object with a name and
+// the raw payload; newer builds also offer parse(), which splits the payload
+// for you. Omarchy's own shell tries parse first and falls back to splitting
+// the payload itself, so this does the same rather than betting on one.
+
+function eventArgs(event, count) {
+  if (!event) return []
+  if (typeof event.parse === "function") {
+    try {
+      var parsed = event.parse(count)
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed
+    } catch (error) {
+      // Whatever it was, the payload is still there to split.
+    }
+  }
+  var parts = String(event.data === undefined ? "" : event.data).split(",")
+  // The last field is whatever an app chooses to call itself and is full of
+  // commas, so it keeps the remainder rather than being cut up.
+  if (count > 0 && parts.length > count)
+    parts = parts.slice(0, count - 1).concat([parts.slice(count - 1).join(",")])
+  return parts
+}
+
+/// An openwindow event is "address,workspace id,class,title".
+function openWindowArgs(event) {
+  var parts = eventArgs(event, 4)
+  return {
+    address: normalizeAddress(parts[0]),
+    workspace: Number(parts[1]) || 0,
+    appId: String(parts[2] === undefined ? "" : parts[2]).trim(),
+    title: String(parts[3] === undefined ? "" : parts[3]).trim(),
+  }
+}
+
 // --------------------------------------------------------------- the rows
 
 // Every workspace this monitor should offer: the live ones on it, plus empty

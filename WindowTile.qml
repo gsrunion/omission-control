@@ -154,37 +154,81 @@ Item {
     }
   }
 
-  /// The little ✕ that only appears when the pointer is over the tile.
-  Rectangle {
-    id: closeButton
+  /// Two little buttons that only appear when the pointer is over the tile: pin
+  /// this app to this space, and close the window. The pin is the whole feature
+  /// in one glyph — pin Blender here and every future Blender window lands
+  /// here, which is also how a layout comes back on its own after a reboot.
+  Row {
+    id: actions
 
-    readonly property real diameter: Style.space(18)
+    readonly property string appId: String(tile.entry.appId || "")
+    readonly property bool claimable: !tile.card.special && actions.appId !== ""
+    readonly property bool claimed: actions.claimable
+      && tile.overview.isPinned(tile.card.groupName, tile.card.slot, actions.appId)
 
     anchors.right: parent.right
     anchors.top: parent.top
     anchors.margins: Style.spacing.xs
     visible: hover.containsMouse && tile.width > Style.space(56) && tile.height > Style.space(40)
-    width: closeButton.diameter
-    height: closeButton.diameter
-    radius: closeButton.diameter / 2
-    color: closeHover.containsMouse ? Color.urgent : Util.alpha(Color.background, 0.9)
-    border.width: 1
-    border.color: Util.alpha(Color.menu.text, 0.35)
+    spacing: Style.spacing.xxs
+    z: 3
 
-    Text {
-      anchors.centerIn: parent
-      text: "\u{f00d}"
-      color: Color.menu.text
-      font.family: Style.font.menuFamily
-      font.pixelSize: Style.font.caption
+    Rectangle {
+      id: pinButton
+
+      visible: actions.claimable
+      width: closeButton.diameter
+      height: closeButton.diameter
+      radius: width / 2
+      color: actions.claimed || pinHover.containsMouse ? Color.accent : Util.alpha(Color.background, 0.9)
+      border.width: 1
+      border.color: Util.alpha(Color.menu.text, 0.35)
+
+      Text {
+        anchors.centerIn: parent
+        text: "\u{f08d}"
+        color: Color.menu.text
+        font.family: Style.font.menuFamily
+        font.pixelSize: Style.font.caption
+      }
+
+      MouseArea {
+        id: pinHover
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onClicked: tile.overview.togglePin(tile.card.groupName, tile.card.slot, actions.appId)
+      }
     }
 
-    MouseArea {
-      id: closeHover
-      anchors.fill: parent
-      hoverEnabled: true
-      cursorShape: Qt.PointingHandCursor
-      onClicked: tile.overview.closeWindow(tile.entry)
+    /// The little ✕ that only appears when the pointer is over the tile.
+    Rectangle {
+      id: closeButton
+
+      readonly property real diameter: Style.space(18)
+
+      width: closeButton.diameter
+      height: closeButton.diameter
+      radius: closeButton.diameter / 2
+      color: closeHover.containsMouse ? Color.urgent : Util.alpha(Color.background, 0.9)
+      border.width: 1
+      border.color: Util.alpha(Color.menu.text, 0.35)
+
+      Text {
+        anchors.centerIn: parent
+        text: "\u{f00d}"
+        color: Color.menu.text
+        font.family: Style.font.menuFamily
+        font.pixelSize: Style.font.caption
+      }
+
+      MouseArea {
+        id: closeHover
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onClicked: tile.overview.closeWindow(tile.entry)
+      }
     }
   }
 }

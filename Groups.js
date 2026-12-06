@@ -815,6 +815,16 @@ function appsOf(config, groupName, slot) {
   return sanitizeApps(holder[String(slot)])
 }
 
+/// Does this space claim this app? A claim may be a glob, so this is a match
+/// over the list rather than a lookup in it.
+function isPinned(config, groupName, slot, appId) {
+  var apps = appsOf(config, groupName, slot)
+  for (var i = 0; i < apps.length; i++) {
+    if (appMatches(apps[i], appId)) return true
+  }
+  return false
+}
+
 /// Claim an app for a space. Asking twice is not an error and is not a write.
 function pinApp(config, groupName, slot, app) {
   slot = sanitizeSlot(slot)

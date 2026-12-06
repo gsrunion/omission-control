@@ -105,6 +105,7 @@ opens it from a script.
 | `n` | new group |
 | `r` | rename the selected group |
 | `m` | move the selected space to another group (arrows, then `Enter`) |
+| `p` | which apps live in this space — pin and unpin (arrows, `Enter` toggles, `p`/`Esc` closes) |
 | `Delete` | delete the selected space — asks first if it has windows |
 | `x` | delete the selected group and every space in it — asks first |
 | `/` | filter windows by title |
@@ -114,12 +115,15 @@ With the mouse:
 
 - **Click a window** — focus it and close the overlay.
 - **Drag a window** onto a space card — move the window there.
+- **`📌` on a window** (top right, on hover) — pin its app to the space it is in,
+  so every future window of that class lands there. Click it again to let go.
 - **Drag a space's header strip** onto another row — move that space to the group.
 - **`⤢` on a space** — the same thing as a menu, if dragging is not your thing.
 - **`✕` on a space** — delete it. If windows are open on it you are asked first,
   because closing them cannot be undone.
-- **`🖉` `⤢` `✕` on a space** — name it ("pi", "mail", "the CAD one"), move it to
-  another group, or delete it. Double-clicking the strip names it too.
+- **`🖉` `📌` `⤢` `✕` on a space** — name it ("pi", "mail", "the CAD one"), say
+  which apps live there, move it to another group, or delete it. Double-clicking
+  the strip names it too.
 - **`🖉` `+` `🗑` on a group** — rename it, give it another space, or delete the
   group and every space in it (asked first, same rule). `+` looks for a space
   with nothing in it, so a new space is an empty room and not somebody else's
@@ -167,6 +171,31 @@ whole ultrawide can be missing from the view while the bar shows it perfectly.
 If the file has not been written yet, the block a monitor's own focused workspace
 sits in is used instead.
 
+### Which apps live where
+
+A space can claim an app: *Blender lives in CAD, space 7*. When a window opens,
+its class is asked who claims it and the window is sent to that space — so the
+claim is what puts a layout back together after a reboot, since whatever
+autostarts arrives through the same door. Claims are enforced as windows appear,
+by this plugin, at runtime: nothing is written to Hyprland's config and no
+`windowrule` is involved.
+
+A claim belongs to the space, so it walks with the space: dragged into another
+group it goes there, released to Default it waits in Default, and only deleting
+the space lets go of it. A claim whose space has been hidden on the monitor the
+window arrived on is skipped rather than guessed at — a window sent to a hidden
+space is a window that has vanished.
+
+Windows that were already open when the shell started are left where they are: a
+claim says where an app belongs, not that it should be chased. `applyRules` is
+the manual sweep for a window that arrived before the shell did.
+
+Open the list with `p` on a space, or `📌` on a window. The list is what the space
+claims plus what is standing in it, so the same menu pins what is already there
+and lets go of what was claimed before; it stays open after a choice, because a
+space usually claims more than one app. A claim may end in `*` or `?`
+(`org.kde.*`), and up to eight fit on a space.
+
 ## Configuration
 
 Settings and groups are stored in `~/.config/omarchy/omission-control.json`:
@@ -191,10 +220,12 @@ Settings and groups are stored in `~/.config/omarchy/omission-control.json`:
       "color": "#7aa2f7",
       "monitor": "",
       "slots": [1, 2, 3],
-      "names": { "1": "pi" }
+      "names": { "1": "pi" },
+      "apps": { "2": ["firefox", "org.signal.Signal"] }
     }
   ],
   "spaces": { "7": "the CAD one" },
+  "apps": { "7": ["blender"] },
   "defaultSlots": [7],
   "hidden": { "eDP-1": [5] }
 }
@@ -226,7 +257,8 @@ Editing the file by hand is fine — changes are picked up as they happen.
 
 `name` is the stable id (what scripts address); `label` is what you see. Rename
 freely, the id does not move. `spaces` holds the names of spaces that are in no
-group, and `hidden` the slots deleted on each monitor.
+group, `apps` the apps they claim, and `hidden` the slots deleted on each
+monitor. A group's own `names` and `apps` are keyed the same way, by slot.
 
 ## Scripting
 
@@ -247,6 +279,10 @@ omarchy-shell gsrunion.omission-control moveSpace 7 group2
 omarchy-shell gsrunion.omission-control deleteSpace 7 eDP-1
 omarchy-shell gsrunion.omission-control deleteGroup group2
 omarchy-shell gsrunion.omission-control showAllHidden eDP-1
+omarchy-shell gsrunion.omission-control pin group1 2 firefox
+omarchy-shell gsrunion.omission-control unpin group1 2 firefox
+omarchy-shell gsrunion.omission-control pinned group1 2
+omarchy-shell gsrunion.omission-control applyRules
 omarchy-shell gsrunion.omission-control set previews icon
 omarchy-shell gsrunion.omission-control config
 ```
@@ -255,6 +291,11 @@ omarchy-shell gsrunion.omission-control config
 a mode, which is a one-key switch between ways of working. `addSpace` takes a
 monitor because "empty" is per monitor: it claims a space with no windows on it
 and, if that space had been deleted, brings it back.
+
+`pin` and `unpin` claim an app for a space and let it go; the group `""` is the
+Default row. `pinned` answers with the space's claims as JSON, and `applyRules`
+places the windows that were already open when the shell started and answers with
+how many it moved.
 
 `deleteSpace` and `deleteGroup` are the ones that ask before closing windows. A
 script that has already decided can answer for the overlay:

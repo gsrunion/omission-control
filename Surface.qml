@@ -131,6 +131,15 @@ PanelWindow {
   property string movingGroup: ""
   property int moveChoice: 0
 
+  /// Which space has its "which apps live here" menu open (0 means none), the
+  /// claims it holds, and the apps that were standing in it when the menu was
+  /// opened — captured then, because the menu is a moment, not a live view.
+  property int pinningSlot: 0
+  property string pinningGroup: ""
+  property var pinList: []
+  property var pinOpen: []
+  property int pinChoice: 0
+
   property var cards: []
 
   function registerCard(index, item) {
@@ -384,6 +393,77 @@ PanelWindow {
       && surface.movingSlot === cardData.slot && surface.movingGroup === cardData.groupName
   }
 
+  // ------------------------------------------------------------- app claims
+  //
+  // "Which apps live in this space?" The list is what the space claims plus
+  // what is standing in it, so the same menu pins a window that is already
+  // there and unpins one that was claimed earlier.
+
+  function beginPinMenu(cardData) {
+    if (!cardData || cardData.special) return
+    surface.pinningSlot = cardData.slot
+    surface.pinningGroup = cardData.groupName
+    surface.pinOpen = surface.openApps(cardData)
+    surface.pinList = surface.pinChoices(cardData.groupName, cardData.slot, surface.pinOpen)
+    surface.pinChoice = 0
+  }
+
+  function closePinMenu() {
+    surface.pinningSlot = 0
+    surface.pinningGroup = ""
+    surface.pinList = []
+    surface.pinOpen = []
+    surface.pinChoice = 0
+  }
+
+  /// The classes of the windows in a space, lowercased and in order.
+  function openApps(cardData) {
+    var out = []
+    if (!cardData || !cardData.workspace) return out
+    var windows = Model.windowsOf(cardData.workspace, surface.frame)
+    for (var i = 0; i < windows.length; i++) {
+      var appId = String(windows[i].appId || "").toLowerCase()
+      if (appId !== "" && out.indexOf(appId) === -1) out.push(appId)
+    }
+    return out
+  }
+
+  function pinChoices(groupName, slot, openApps) {
+    var claimed = surface.overview.pinnedApps(groupName, slot)
+    var out = []
+    for (var i = 0; i < claimed.length; i++) out.push({ app: claimed[i], pinned: true })
+
+    // Unclaimed apps after the claimed ones: the deliberate answers first, and
+    // an alphabetised list of what else is here to be asked about.
+    var loose = (openApps || []).slice()
+    loose.sort(function (left, right) { return left < right ? -1 : 1 })
+    for (var l = 0; l < loose.length; l++) {
+      if (claimed.indexOf(loose[l]) === -1) out.push({ app: loose[l], pinned: false })
+    }
+    return out
+  }
+
+  function pinStep(delta) {
+    var count = surface.pinList.length
+    if (count === 0) return
+    surface.pinChoice = (surface.pinChoice + delta + count) % count
+  }
+
+  /// Toggle one claim and rebuild the list from the config, which has just
+  /// changed. The menu stays open: a space usually claims more than one app.
+  function pinToggle(index) {
+    var entry = surface.pinList[index]
+    if (!entry) return
+    surface.overview.togglePin(surface.pinningGroup, surface.pinningSlot, entry.app)
+    surface.pinList = surface.pinChoices(surface.pinningGroup, surface.pinningSlot, surface.pinOpen)
+    surface.pinChoice = index < surface.pinList.length ? index : 0
+  }
+
+  function isPinning(cardData) {
+    return surface.pinningSlot !== 0 && cardData !== undefined
+      && surface.pinningSlot === cardData.slot && surface.pinningGroup === cardData.groupName
+  }
+
   /// Delete the selected space, warning first if it is not empty.
   function requestDeleteSpace(cardData) {
     if (!cardData || cardData.special) return
@@ -429,12 +509,14 @@ PanelWindow {
       surface.overview.cancelDrag()
       surface.cancelEdit()
       surface.closeMoveMenu()
+      surface.closePinMenu()
       return
     }
 
     surface.editingGroup = ""
     surface.editingSpace = 0
     surface.closeMoveMenu()
+    surface.closePinMenu()
     surface.cards = []
     surface.placeOnCurrentWorkspace()
     Qt.callLater(function () { keys.forceActiveFocus() })
@@ -486,6 +568,7 @@ PanelWindow {
       anchors.fill: parent
       onClicked: {
         surface.closeMoveMenu()
+        surface.closePinMenu()
         if (surface.cancelEditIfAny()) return
         surface.overview.dismiss()
       }
@@ -650,6 +733,26 @@ PanelWindow {
         return
       }
 
+      if (surface.pinningSlot !== 0) {
+        if (event.key === Qt.Key_Escape) {
+          surface.closePinMenu()
+          event.accepted = true
+        } else if (event.key === Qt.Key_Down) {
+          surface.pinStep(1)
+          event.accepted = true
+        } else if (event.key === Qt.Key_Up) {
+          surface.pinStep(-1)
+          event.accepted = true
+        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+          surface.pinToggle(surface.pinChoice)
+          event.accepted = true
+        } else if (event.key === Qt.Key_P) {
+          surface.closePinMenu()
+          event.accepted = true
+        }
+        return
+      }
+
       if (event.key === Qt.Key_Escape) {
         if (overview.filtering) {
           overview.filtering = false
@@ -714,6 +817,11 @@ PanelWindow {
       case Qt.Key_M:
         if (surface.isMoving(surface.currentCard())) surface.closeMoveMenu()
         else surface.beginMoveMenu(surface.currentCard())
+        event.accepted = true
+        break
+      case Qt.Key_P:
+        if (surface.isPinning(surface.currentCard())) surface.closePinMenu()
+        else surface.beginPinMenu(surface.currentCard())
         event.accepted = true
         break
       case Qt.Key_X: {

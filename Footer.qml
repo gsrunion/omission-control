@@ -18,6 +18,7 @@ Row {
       { key: "arrows", what: "move" },
       { key: "drag", what: "window to space" },
       { key: "m", what: "move space to group" },
+      { key: "p", what: "apps that live here" },
       { key: "n", what: "new group" },
       { key: "r", what: "rename group" },
       { key: "x", what: "delete group" },

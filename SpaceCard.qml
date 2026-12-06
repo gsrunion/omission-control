@@ -38,6 +38,12 @@ Rectangle {
     && card.surface.editingSpace === card.cardData.slot
     && card.surface.editingGroup === card.cardData.groupName
 
+  /// The apps this space claims, and whether its "which apps live here" menu is
+  /// the one that is open.
+  readonly property var pinnedApps: card.overview.pinnedApps(
+    card.cardData.groupName, card.cardData.slot)
+  readonly property bool pinning: card.surface.isPinning(card.cardData)
+
   readonly property real stripHeight: Math.max(Style.space(18), Style.font.body + Style.space(8))
 
   z: card.surface.isMoving(card.cardData) ? 20 : 0
@@ -209,6 +215,7 @@ Rectangle {
       onPressed: function (mouse) {
         if (card.surface.abandonEditUnless(card.cardData.slot, card.cardData.groupName)) return
         card.surface.closeMoveMenu()
+        card.surface.closePinMenu()
         card.surface.selectSpace(card.cardData)
         origin = Qt.point(mouse.x, mouse.y)
         dragging = false
@@ -253,6 +260,15 @@ Rectangle {
         glyph: "\u{f044}"
         active: card.renaming
         onClicked: card.surface.beginSpaceRename(card.cardData)
+      }
+
+      StripButton {
+        glyph: "\u{f08d}"
+        active: card.pinning || card.pinnedApps.length > 0
+        onClicked: {
+          if (card.pinning) card.surface.closePinMenu()
+          else card.surface.beginPinMenu(card.cardData)
+        }
       }
 
       StripButton {
@@ -405,6 +421,99 @@ Rectangle {
     }
   }
 
+  // ------------------------------------------------------------- the pins menu
+
+  /// "Which apps live here?" One line for everything the space claims and one
+  /// for everything standing in it, so the same menu pins what is already there
+  /// and lets go of what was claimed before. It stays open after a choice: a
+  /// space usually claims more than one app.
+  Rectangle {
+    id: pinsMenu
+
+    visible: card.pinning
+    z: 40
+    anchors.top: strip.bottom
+    anchors.left: parent.left
+    anchors.leftMargin: Style.space(6)
+    width: Math.max(card.width * 0.8, Style.space(160))
+    height: pinColumn.implicitHeight + Style.space(12)
+    radius: Style.cornerRadius
+    color: Util.alpha(Color.background, 0.98)
+    border.width: 1
+    border.color: card.accent
+
+    Column {
+      id: pinColumn
+
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.top: parent.top
+      anchors.leftMargin: Style.spacing.xs
+      anchors.rightMargin: Style.spacing.xs
+      anchors.topMargin: Style.spacing.xs
+      spacing: Style.spacing.xxs
+
+      Repeater {
+        model: card.pinning ? card.surface.pinList : []
+
+        delegate: Rectangle {
+          required property var modelData
+          required property int index
+
+          readonly property bool chosen: card.surface.pinChoice === index
+
+          width: pinColumn.width
+          height: pinLabel.implicitHeight + Style.space(8)
+          radius: Style.cornerRadius
+          color: chosen ? Style.selectedFill : (pinArea.containsMouse ? Style.hoverFill : "transparent")
+
+          Row {
+            anchors.left: parent.left
+            anchors.leftMargin: Style.spacing.xs
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Style.spacing.xs
+
+            Text {
+              text: modelData.pinned ? "\u{f00c}" : "\u{f10c}"
+              color: modelData.pinned ? card.accent : Util.alpha(Color.menu.text, 0.35)
+              font.family: Style.font.menuFamily
+              font.pixelSize: Style.font.caption
+              renderType: Text.NativeRendering
+            }
+
+            Text {
+              id: pinLabel
+              text: modelData.app
+              color: modelData.pinned ? Color.menu.text : Util.alpha(Color.menu.text, 0.7)
+              font.family: Style.font.menuFamily
+              font.pixelSize: Style.font.caption
+              textFormat: Text.PlainText
+              elide: Text.ElideRight
+            }
+          }
+
+          MouseArea {
+            id: pinArea
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onEntered: card.surface.pinChoice = index
+            onClicked: card.surface.pinToggle(index)
+          }
+        }
+      }
+
+      Text {
+        visible: card.pinning && card.surface.pinList.length === 0
+        text: "nothing here to claim"
+        color: Util.alpha(Color.menu.text, 0.5)
+        font.family: Style.font.menuFamily
+        font.pixelSize: Style.font.caption
+        textFormat: Text.PlainText
+      }
+    }
+  }
+
   // --------------------------------------------------------------- the body
   Item {
     id: body
@@ -482,6 +591,7 @@ Rectangle {
       onClicked: {
         if (card.surface.abandonEditUnless(card.cardData.slot, card.cardData.groupName)) return
         card.surface.closeMoveMenu()
+        card.surface.closePinMenu()
         card.overview.activateCard(card.cardData)
       }
       onEntered: card.surface.selectSpace(card.cardData)
