@@ -485,3 +485,141 @@ describe('the set of spaces is the plugin\'s, not Hyprland\'s', () => {
     deep(G.normalize({ defaultSlots: [3, '4', 0, -2, 99, 1.5, 7] }).config.defaultSlots, [2, 3, 4, 7]);
   });
 });
+
+describe('app claims', () => {
+  it('keeps a window class and nothing wilder', () => {
+    assert.equal(G.sanitizeApp(' Blender '), 'blender');
+    assert.equal(G.sanitizeApp('org.wezfurlong.wezterm'), 'org.wezfurlong.wezterm');
+    assert.equal(G.sanitizeApp('fire*fox?'), 'fire*fox?');
+    assert.equal(G.sanitizeApp('rm -rf $(x)'), 'rm-rfx');
+    assert.equal(G.sanitizeApp('1234'), '');
+    assert.equal(G.sanitizeApp('a"b`c'), 'abc');
+    assert.equal(G.sanitizeApp('   '), '');
+    assert.equal([...G.sanitizeApp('x'.repeat(200))].length, G.MAX_APP);
+  });
+
+  it('takes a list of classes, or one bare string', () => {
+    deep(G.sanitizeApps(['Blender', 'blender', '', 3, 'freecad']), ['blender', 'freecad']);
+    deep(G.sanitizeApps('blender'), ['blender']);
+    // A class has no spaces in it; a hand-written one that does is sanitised
+    // rather than dropped, which is what a paste of a window title amounts to.
+    deep(G.sanitizeApps('two words'), ['twowords']);
+    deep(G.sanitizeApps(3), []);
+    assert.equal(G.sanitizeApps(Array.from({ length: 30 }, (_, i) => 'app' + i)).length, G.MAX_APPS);
+  });
+
+  it('keys claims by slot and drops the junk around them', () => {
+    deep(G.sanitizeAppMap({ 7: ['blender'], '0': ['x'], 11: ['y'], 3: [], 9: 'freecad' }),
+      { 7: ['blender'], 9: ['freecad'] });
+  });
+
+  it('matches a class case-insensitively, with * and ?', () => {
+    assert.equal(G.appMatches('blender', 'Blender'), true);
+    assert.equal(G.appMatches('blender', 'blender-bin'), false);
+    assert.equal(G.appMatches('org.kde.*', 'org.kde.dolphin'), true);
+    assert.equal(G.appMatches('kitty?', 'kitty2'), true);
+    assert.equal(G.appMatches('kitty?', 'kitty'), false);
+    assert.equal(G.appMatches('*', 'anything'), true);
+    assert.equal(G.appMatches('blender', ''), false);
+    assert.equal(G.appMatches('', 'blender'), false);
+    // A claim is not a regular expression, and must not be able to act like one.
+    assert.equal(G.appMatches('^(a+)+$', 'aaaaaaaaaa'), false);
+  });
+
+  const claims = () => G.normalize({
+    groups: [
+      { name: 'cad', label: 'CAD', slots: [7, 9], apps: { 7: ['blender', 'FreeCAD'] } },
+      { name: 'comms', label: 'Comms', slots: [3], apps: { 3: ['firefox'] } },
+    ],
+    apps: { 5: ['steam'] },
+  }).config;
+
+  it('reads claims back out of a hand-written config', () => {
+    deep(G.appsOf(claims(), 'cad', 7), ['blender', 'freecad']);
+    deep(G.appsOf(claims(), '', 5), ['steam']);
+    deep(G.appsOf(claims(), 'cad', 3), []);
+    assert.equal(G.appsOf(claims(), 'nope', 7).length, 0);
+  });
+
+  it('drops a claim for a space the group does not hold', () => {
+    const result = G.normalize({ groups: [{ name: 'cad', slots: [7], apps: { 7: ['blender'], 8: ['x'] } }] });
+    deep(G.findGroup(result.config, 'cad').apps, { 7: ['blender'] });
+    assert.match(result.problems[0], /spaces it does not hold/);
+  });
+
+  it('round-trips claims through the file', () => {
+    const text = G.serializeConfig(claims());
+    const again = G.parseConfig(text);
+    deep(again.problems, []);
+    deep(again.config, claims());
+  });
+
+  it('pins and unpins, and says nothing when asked twice', () => {
+    const config = claims();
+    const pinned = G.pinApp(config, 'cad', 9, 'FreeCAD');
+    deep(G.appsOf(pinned.config, 'cad', 9), ['freecad']);
+    assert.equal(pinned.problem, '');
+    assert.equal(G.pinApp(config, 'cad', 7, 'blender').problem, '');
+    assert.equal(G.pinApp(config, 'cad', 7, 'blender').config, config,
+      'already claimed: the same config back, so nothing is written');
+    assert.match(G.pinApp(config, 'cad', 3, 'x').problem, /not in the group/);
+    assert.match(G.pinApp(config, 'nope', 7, 'x').problem, /no such group/);
+    assert.match(G.pinApp(config, 'cad', 0, 'x').problem, /not a space number/);
+    assert.match(G.pinApp(config, 'cad', 7, '$$$').problem, /not an app name/);
+
+    const freed = G.unpinApp(config, 'cad', 7, 'blender');
+    deep(G.appsOf(freed.config, 'cad', 7), ['freecad']);
+    assert.equal(G.unpinApp(config, 'cad', 7, 'nothing').problem, '');
+    assert.equal(G.unpinApp(config, 'cad', 7, 'nothing').config, config);
+  });
+
+  it('refuses a space that claims too many apps', () => {
+    let config = G.defaultConfig();
+    const many = Array.from({ length: G.MAX_APPS }, (_, i) => 'app' + i);
+    config = G.normalize({ groups: [{ name: 'a', slots: [1], apps: { 1: many } }] }).config;
+    assert.equal(G.appsOf(config, 'a', 1).length, G.MAX_APPS);
+    assert.match(G.pinApp(config, 'a', 1, 'one more').problem, /at most/);
+  });
+
+  it('says which space wants an app, groups first and Default last', () => {
+    deep(G.ruleForApp(claims(), 'blender'), { group: 'cad', slot: 7, claim: 'blender' });
+    deep(G.ruleForApp(claims(), 'FREECAD'), { group: 'cad', slot: 7, claim: 'freecad' });
+    deep(G.ruleForApp(claims(), 'steam'), { group: '', slot: 5, claim: 'steam' });
+    assert.equal(G.ruleForApp(claims(), 'nothing'), null);
+    assert.equal(G.ruleForApp(claims(), ''), null);
+  });
+
+  it('a claim walks with the space it belongs to', () => {
+    const moved = G.assignSlot(claims(), 7, 'comms');
+    deep(G.appsOf(moved.config, 'comms', 7), ['blender', 'freecad']);
+    deep(G.appsOf(moved.config, 'cad', 7), []);
+
+    const released = G.assignSlot(claims(), 7, '');
+    deep(G.appsOf(released.config, '', 7), ['blender', 'freecad']);
+
+    const ungrouped = G.removeGroup(claims(), 'cad');
+    deep(G.appsOf(ungrouped.config, '', 7), ['blender', 'freecad']);
+    deep(G.appsOf(ungrouped.config, '', 9), []);
+
+    const removed = G.removeSpace(claims(), 'cad', 7);
+    deep(G.appsOf(removed.config, '', 7), ['blender', 'freecad']);
+  });
+
+  it('a deleted space stops claiming apps', () => {
+    const gone = G.hideSlot(claims(), 'eDP-1', 5);
+    deep(G.appsOf(gone.config, '', 5), []);
+    deep(gone.config.hidden['eDP-1'], [5]);
+
+    const pinned = G.normalize({ groups: [{ name: 'cad', slots: [7], monitor: 'eDP-1', apps: { 7: ['blender'] } }] }).config;
+    deep(G.appsOf(G.hideSlot(pinned, 'eDP-1', 7).config, '', 7), []);
+  });
+
+  it('flattens every claim for the sweep', () => {
+    deep(G.appRules(claims()), [
+      { group: 'cad', slot: 7, claim: 'blender' },
+      { group: 'cad', slot: 7, claim: 'freecad' },
+      { group: 'comms', slot: 3, claim: 'firefox' },
+      { group: '', slot: 5, claim: 'steam' },
+    ]);
+  });
+});

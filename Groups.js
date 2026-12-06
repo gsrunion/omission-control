@@ -10,6 +10,11 @@
 // slot 3 means workspace 3 on the first monitor and 13 on the second. That is
 // what makes one group read the same on every screen.
 //
+// A space can also *claim* apps: a list of window classes that belong there.
+// Hyprland has no such rule and this plugin does not write Hyprland's config,
+// so the claim is enforced as windows appear (see MissionControl.qml). What
+// lives here is the claim itself, which is what makes it survive a reboot.
+//
 // Copyright 2026 Steve Runion. SPDX-License-Identifier: MIT
 
 .pragma library
@@ -25,6 +30,11 @@ var MAX_GROUPS = 12
 var MAX_SLOTS = 10
 var MAX_LABEL = 32
 var MAX_NAME = 32
+// How many apps one space may claim, and how long a class may be. A window
+// class is a short identifier like org.wezfurlong.wezterm; anything longer
+// than this is a paste of something, not a class.
+var MAX_APPS = 8
+var MAX_APP = 64
 
 var SETTINGS = {
   previews: ["live", "icon", "off"],
@@ -141,6 +151,77 @@ function sanitizeNames(map) {
   return out
 }
 
+// --------------------------------------------------------------- app claims
+//
+// A claim is a window class, optionally with * and ? wildcards, matched
+// case-insensitively against what Hyprland reports for a window.
+
+function sanitizeApp(value) {
+  var s = text(value).trim().toLowerCase()
+  var out = ""
+  for (var i = 0; i < s.length; i++) {
+    var code = s.charCodeAt(i)
+    if (code < 32 || code === 127) continue
+    if (/^[a-z0-9._*?+-]$/.test(s[i])) out += s[i]
+  }
+  // A window class always has a letter in it. Without this a bare number or a
+  // pasted pid turns into a claim that matches nothing forever.
+  if (!/[a-z]/.test(out)) return ""
+  return truncate(out, MAX_APP)
+}
+
+/// A list of classes. A bare string is accepted too, because a hand-written
+/// config says apps: "blender" long before it learns the brackets.
+function sanitizeApps(list) {
+  if (typeof list === "string") list = [list]
+  var out = []
+  if (!Array.isArray(list)) return out
+  for (var i = 0; i < list.length && out.length < MAX_APPS; i++) {
+    var app = sanitizeApp(list[i])
+    if (!app || out.indexOf(app) !== -1) continue
+    out.push(app)
+  }
+  return out
+}
+
+/// { "7": ["blender"] } — claims keyed by the slot that makes them.
+function sanitizeAppMap(map) {
+  var out = {}
+  if (!map || typeof map !== "object" || Array.isArray(map)) return out
+  var keys = Object.keys(map)
+  for (var i = 0; i < keys.length; i++) {
+    var slot = sanitizeSlot(keys[i])
+    var apps = sanitizeApps(map[keys[i]])
+    if (slot && apps.length > 0) out[String(slot)] = apps
+  }
+  return out
+}
+
+/// Case-insensitive match of one window class against one claim, where * is any
+/// run of characters and ? is exactly one. Hand-rolled rather than turned into
+/// a regular expression: a claim is user input, and the most it should be able
+/// to say is "this app" — no claim should be able to hang the shell.
+function appMatches(claim, appId) {
+  var pattern = text(claim).toLowerCase()
+  var value = text(appId).trim().toLowerCase()
+  if (pattern === "" || value === "") return false
+  if (pattern.indexOf("*") === -1 && pattern.indexOf("?") === -1) return pattern === value
+
+  var star = -1
+  var mark = 0
+  var i = 0
+  var j = 0
+  while (j < value.length) {
+    var pc = i < pattern.length ? pattern[i] : ""
+    if (pc === "?" || pc === value[j]) { i++; j++; continue }
+    if (pc === "*") { star = i; mark = j; i++; continue }
+    if (star >= 0) { i = star + 1; mark++; j = mark; continue }
+    return false
+  }
+  while (i < pattern.length && pattern[i] === "*") i++
+  return i === pattern.length
+}
+
 function sanitizeMonitor(value) {
   var s = stripControl(bare(value))
   // A connector name, nothing else: no spaces, no shell metacharacters.
@@ -179,6 +260,7 @@ function defaultConfig() {
     settings: defaultSettings(),
     groups: [],
     spaces: {},
+    apps: {},
     defaultSlots: [],
     hidden: {}
   }
@@ -222,13 +304,26 @@ function sanitizeGroup(raw, index, problems) {
     return null
   }
 
+  // A claim belongs to a space the group actually holds. A rule left behind on
+  // a space that moved away would keep pulling windows into a room nobody
+  // calls by this group's name.
+  var claims = sanitizeAppMap(raw.apps)
+  var apps = {}
+  for (var a = 0; a < slots.length; a++) {
+    var key = String(slots[a])
+    if (claims[key]) apps[key] = claims[key]
+  }
+  if (Object.keys(claims).length > Object.keys(apps).length)
+    problems.push("group '" + name + "': app claims for spaces it does not hold were dropped")
+
   return {
     name: name,
     label: label,
     color: sanitizeColor(raw.color, PALETTE[index % PALETTE.length]),
     monitor: sanitizeMonitor(raw.monitor),
     slots: slots,
-    names: sanitizeNames(raw.names)
+    names: sanitizeNames(raw.names),
+    apps: apps
   }
 }
 
@@ -253,6 +348,7 @@ function normalize(raw) {
     settings: sanitizeSettings(raw.settings),
     groups: [],
     spaces: sanitizeNames(raw.spaces),
+    apps: sanitizeAppMap(raw.apps),
     defaultSlots: sanitizeSlots(raw.defaultSlots),
     hidden: sanitizeHidden(raw.hidden)
   }
@@ -326,6 +422,7 @@ function serializeConfig(config) {
     settings: sanitizeSettings(config.settings),
     groups: [],
     spaces: sanitizeNames(config.spaces),
+    apps: sanitizeAppMap(config.apps),
     defaultSlots: sanitizeSlots(config.defaultSlots),
     hidden: sanitizeHidden(config.hidden)
   }
@@ -338,7 +435,8 @@ function serializeConfig(config) {
       color: group.color,
       monitor: group.monitor || "",
       slots: group.slots,
-      names: group.names || {}
+      names: group.names || {},
+      apps: sanitizeAppMap(group.apps)
     })
   }
   return JSON.stringify(out, null, 2) + "\n"
@@ -495,6 +593,11 @@ function removeGroup(config, name) {
   var keep = []
   for (var i = 0; i < next.groups.length; i++) {
     if (next.groups[i].name !== group.name) keep.push(next.groups[i])
+    else next.groups[i].slots.forEach(function (slot) {
+      // Ungrouping is not deleting: the spaces stay, so what they claim stays
+      // too, waiting in Default for wherever they go next.
+      putApps(next, "", slot, takeApps(next, group.name, slot))
+    })
   }
   next.groups = keep
   return { config: next, problem: "" }
@@ -522,6 +625,9 @@ function assignSlot(config, slot, groupName) {
     to.slots.sort(function (a, b) { return a - b })
     reveal(next, slot)
     dropFromDefault(next, slot)
+    // detach left the claims in Default; the space is not in Default, so they
+    // come along to the group it joined.
+    putApps(next, target.name, slot, takeApps(next, "", slot))
   } else {
     // Released to Default: it stays a space of the set even after its last
     // window closes, which is the difference between a set this plugin owns
@@ -568,6 +674,9 @@ function detach(next, ownerName, slot) {
   if (!from) return
   from.slots = from.slots.filter(function (value) { return value !== slot })
   if (from.names) delete from.names[String(slot)]
+  // The claims follow the space, not the group: it is the room that says who
+  // belongs in it, and the room is going to Default.
+  putApps(next, "", slot, takeApps(next, ownerName, slot))
   if (from.slots.length === 0)
     next.groups = next.groups.filter(function (group) { return group.name !== from.name })
 }
@@ -659,6 +768,169 @@ function unassignedLabel(config, slot) {
   return ""
 }
 
+// ------------------------------------------------------------- app claims
+//
+// Which space says it wants an app. A claim lives with the space, so it walks
+// with the space: dragged into another group it goes there, released to Default
+// it waits in Default, and only deleting the space takes the claim with it.
+
+/// The object holding a space's claims: the group's map, or the config's own
+/// for a space in Default. Created on demand, since most configs have none.
+function appHolder(config, groupName) {
+  if (!groupName) {
+    if (!config.apps || typeof config.apps !== "object" || Array.isArray(config.apps)) config.apps = {}
+    return config.apps
+  }
+  var group = findGroup(config, groupName)
+  if (!group) return null
+  if (!group.apps || typeof group.apps !== "object" || Array.isArray(group.apps)) group.apps = {}
+  return group.apps
+}
+
+function takeApps(config, groupName, slot) {
+  var holder = appHolder(config, groupName)
+  var key = String(slot)
+  if (!holder || !holder[key]) return []
+  var apps = sanitizeApps(holder[key])
+  delete holder[key]
+  return apps
+}
+
+function putApps(config, groupName, slot, apps) {
+  var clean = sanitizeApps(apps)
+  if (clean.length === 0) return
+  var holder = appHolder(config, groupName)
+  if (!holder) return
+  holder[String(slot)] = clean
+}
+
+/// The classes a space claims. groupName "" means a space in Default.
+function appsOf(config, groupName, slot) {
+  slot = sanitizeSlot(slot)
+  if (!slot) return []
+  var group = groupName ? findGroup(config, groupName) : null
+  if (groupName && !group) return []
+  var holder = group ? group.apps : config.apps
+  if (!holder || typeof holder !== "object") return []
+  return sanitizeApps(holder[String(slot)])
+}
+
+/// Claim an app for a space. Asking twice is not an error and is not a write.
+function pinApp(config, groupName, slot, app) {
+  slot = sanitizeSlot(slot)
+  var clean = sanitizeApp(app)
+  if (!slot) return { config: config, problem: "not a space number" }
+  if (!clean) return { config: config, problem: "not an app name" }
+
+  var group = groupName ? findGroup(config, groupName) : null
+  if (groupName && !group) return { config: config, problem: "no such group" }
+  if (group && group.slots.indexOf(slot) === -1)
+    return { config: config, problem: "that space is not in the group" }
+
+  var existing = appsOf(config, group ? group.name : "", slot)
+  if (existing.indexOf(clean) !== -1) return { config: config, problem: "" }
+  if (existing.length >= MAX_APPS)
+    return { config: config, problem: "a space claims " + MAX_APPS + " apps at most" }
+
+  var next = clone(config)
+  var holder = appHolder(next, group ? group.name : "")
+  var key = String(slot)
+  holder[key] = sanitizeApps(existing.concat([clean]))
+  return { config: next, problem: "" }
+}
+
+/// Stop claiming an app. Letting go of something that was never claimed is not
+/// an error either, which is what lets a 📌 be one button that toggles.
+function unpinApp(config, groupName, slot, app) {
+  slot = sanitizeSlot(slot)
+  var clean = sanitizeApp(app)
+  if (!slot) return { config: config, problem: "not a space number" }
+  if (!clean) return { config: config, problem: "not an app name" }
+
+  var group = groupName ? findGroup(config, groupName) : null
+  if (groupName && !group) return { config: config, problem: "no such group" }
+
+  var existing = appsOf(config, group ? group.name : "", slot)
+  if (existing.indexOf(clean) === -1) return { config: config, problem: "" }
+
+  var next = clone(config)
+  var holder = appHolder(next, group ? group.name : "")
+  var key = String(slot)
+  var left = existing.filter(function (value) { return value !== clean })
+  if (left.length > 0) holder[key] = left
+  else delete holder[key]
+  return { config: next, problem: "" }
+}
+
+/// Which space wants this app, or null. Groups are asked in config order and
+/// Default last, so the first thing a person sees is what decides.
+function ruleForApp(config, appId) {
+  var value = text(appId).trim()
+  if (value === "") return null
+
+  var groups = Array.isArray(config.groups) ? config.groups : []
+  for (var g = 0; g < groups.length; g++) {
+    var holder = groups[g].apps
+    if (!holder || typeof holder !== "object") continue
+    var keys = Object.keys(holder)
+    for (var k = 0; k < keys.length; k++) {
+      var slot = sanitizeSlot(keys[k])
+      if (!slot) continue
+      var claims = sanitizeApps(holder[keys[k]])
+      for (var a = 0; a < claims.length; a++) {
+        if (appMatches(claims[a], value))
+          return { group: groups[g].name, slot: slot, claim: claims[a] }
+      }
+    }
+  }
+
+  var loose = config.apps
+  if (loose && typeof loose === "object") {
+    var looseKeys = Object.keys(loose)
+    for (var l = 0; l < looseKeys.length; l++) {
+      var looseSlot = sanitizeSlot(looseKeys[l])
+      if (!looseSlot) continue
+      var looseClaims = sanitizeApps(loose[looseKeys[l]])
+      for (var c = 0; c < looseClaims.length; c++) {
+        if (appMatches(looseClaims[c], value))
+          return { group: "", slot: looseSlot, claim: looseClaims[c] }
+      }
+    }
+  }
+  return null
+}
+
+/// Every claim in the config, flattened, for the sweep that places windows
+/// which were already open when the plugin started.
+function appRules(config) {
+  var out = []
+  var groups = Array.isArray(config.groups) ? config.groups : []
+  for (var g = 0; g < groups.length; g++) {
+    var holder = groups[g].apps
+    if (!holder || typeof holder !== "object") continue
+    var keys = Object.keys(holder)
+    for (var k = 0; k < keys.length; k++) {
+      var slot = sanitizeSlot(keys[k])
+      var claims = sanitizeApps(holder[keys[k]])
+      if (!slot) continue
+      for (var a = 0; a < claims.length; a++)
+        out.push({ group: groups[g].name, slot: slot, claim: claims[a] })
+    }
+  }
+  var loose = config.apps
+  if (loose && typeof loose === "object") {
+    var looseKeys = Object.keys(loose)
+    for (var l = 0; l < looseKeys.length; l++) {
+      var looseSlot = sanitizeSlot(looseKeys[l])
+      var looseClaims = sanitizeApps(loose[looseKeys[l]])
+      if (!looseSlot) continue
+      for (var c = 0; c < looseClaims.length; c++)
+        out.push({ group: "", slot: looseSlot, claim: looseClaims[c] })
+    }
+  }
+  return out
+}
+
 // ------------------------------------------------------------ closing spaces
 //
 // Hyprland has no "delete workspace": Omarchy pins a block of ten to every
@@ -711,10 +983,14 @@ function hideSlot(config, monitorName, slot) {
     }
     group.slots = group.slots.filter(function (value) { return value !== slot })
     if (group.names) delete group.names[String(slot)]
+    if (group.apps) delete group.apps[String(slot)]
     // A group with no spaces left is not a mode of operation any more.
     if (group.slots.length > 0) keep.push(group)
   }
   next.groups = keep
+  // A closed space claims nothing: a window sent to a space nobody can see is
+  // a window that has disappeared. Only a Default claim nobody holds either.
+  if (!groupOfSlot(next, slot)) takeApps(next, "", slot)
   addHidden(next, monitor, slot)
   return { config: next, problem: "" }
 }
